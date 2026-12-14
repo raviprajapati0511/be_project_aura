@@ -229,7 +229,16 @@ def send(payload: Telemetry) -> bool:
         return False
 
 
-PUNE_FLEET_ROUTES: dict[str, list[tuple[float, float]]] = {
+def _load_pune_road_routes() -> dict[str, list[tuple[float, float]]]:
+    root = Path(__file__).resolve().parents[2]
+    road_path = root / "services" / "api" / "models" / "pune_road_routes.json"
+    if road_path.exists():
+        raw = json.loads(road_path.read_text(encoding="utf-8"))
+        return {vid: [(float(pt[0]), float(pt[1])) for pt in pts] for vid, pts in raw.items() if pts}
+    return PUNE_FALLBACK_ROUTES
+
+
+PUNE_FALLBACK_ROUTES: dict[str, list[tuple[float, float]]] = {
     # East / Campus corridor: AIT Dighi -> Vishrantwadi -> Phoenix Viman Nagar -> Koregaon Park -> Pune Station
     "EV-AURA-001": [
         (18.6069, 73.8752),
@@ -314,9 +323,10 @@ def replay_kaggle_dataset():
     with zipfile.ZipFile(archive_path) as archive:
         with archive.open("EV_Predictive_Maintenance_Dataset_15min.csv") as source:
             frame = pd.read_csv(source)
-    print(f"[sim] replaying {len(frame):,} Kaggle records across 5 independent Pune corridors")
+    print(f"[sim] replaying {len(frame):,} Kaggle records across 5 road-snapped Pune corridors")
     fleet = [f"EV-AURA-{n:03d}" for n in range(1, 6)]
-    walkers = {vid: CorridorWalker(PUNE_FLEET_ROUTES[vid]) for vid in fleet}
+    road_routes = _load_pune_road_routes()
+    walkers = {vid: CorridorWalker(road_routes[vid]) for vid in fleet}
     index = 0
     while True:
         for _, record in frame.iterrows():

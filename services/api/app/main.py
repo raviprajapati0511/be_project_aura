@@ -209,6 +209,13 @@ def pune_charging_stations():
     }
 
 
+@app.get("/routes/pune")
+def pune_routes():
+    path = MODEL_DIR / "pune_road_routes.json"
+    routes = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return {"city": "Pune, Maharashtra, India", "routes": routes}
+
+
 @app.get("/charging/forecast")
 def charging_forecast(
     battery_capacity_kwh: float = Query(default=75.0, gt=0, le=250),

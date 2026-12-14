@@ -87,6 +87,7 @@ function App() {
   const [fleetSummary, setFleetSummary] = useState(null);
   const [researchReport, setResearchReport] = useState(null);
   const [puneStations, setPuneStations] = useState([]);
+  const [puneRoutes, setPuneRoutes] = useState({});
   const [securitySummary, setSecuritySummary] = useState(null);
   const [chargingForecast, setChargingForecast] = useState(null);
   const [chargingForecastState, setChargingForecastState] = useState("idle");
@@ -130,6 +131,10 @@ function App() {
     fetch(`${API_URL}/charging/stations/pune`)
       .then((response) => response.ok ? response.json() : null)
       .then((data) => active && data?.stations && setPuneStations(data.stations))
+      .catch(() => {});
+    fetch(`${API_URL}/routes/pune`)
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => active && data?.routes && setPuneRoutes(data.routes))
       .catch(() => {});
     return () => { active = false; };
   }, []);
@@ -331,8 +336,10 @@ function App() {
               <LiveRouteMap
                 telemetry={latest}
                 path={path}
+                vehicles={vehicles}
                 fleetVehicles={fleetSummary?.vehicles || []}
                 puneStations={puneStations}
+                puneRoutes={puneRoutes}
                 inference={inference}
                 onSelectVehicle={(vehicle) => {
                   if (!vehicle?.vehicle_id) return;

@@ -6,6 +6,14 @@ const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN || "";
 const MAP_STYLE = import.meta.env.VITE_MAP_STYLE || "mapbox://styles/mapbox/dark-v11";
 
 const PUNE_CENTER = [18.545, 73.845];
+const CORRIDOR_NAMES = {
+  "EV-AURA-001": "Dighi (AIT) → Viman Nagar → Station",
+  "EV-AURA-002": "Hinjewadi → Baner → Pune Univ",
+  "EV-AURA-003": "Shivajinagar → FC Rd → Karve Nagar",
+  "EV-AURA-004": "Hadapsar → Kondhwa → Swargate",
+  "EV-AURA-005": "Nigdi → Pimpri → Bhosari → Moshi",
+};
+
 const numberFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
 function fmt(value, suffix = "") {
@@ -13,18 +21,41 @@ function fmt(value, suffix = "") {
   return `${numberFmt.format(Number(value))}${suffix}`;
 }
 
-const TILE_LAYERS = {
-  street: {
-    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    attribution: "&copy; OpenStreetMap contributors",
+const TILE_MODES = {
+  satellite: {
+    label: "Satellite",
+    layers: [
+      {
+        url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        attribution: "Imagery &copy; Esri, Maxar, Earthstar Geographics",
+      },
+      {
+        url: "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}",
+        attribution: "",
+      },
+      {
+        url: "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+        attribution: "",
+      },
+    ],
   },
-  voyager: {
-    url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
-    attribution: "&copy; OpenStreetMap &copy; CARTO",
+  street: {
+    label: "Google-Style Street",
+    layers: [
+      {
+        url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+        attribution: "Streets &copy; Esri &amp; OpenStreetMap",
+      },
+    ],
   },
   dark: {
-    url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
-    attribution: "&copy; OpenStreetMap &copy; CARTO",
+    label: "Dark",
+    layers: [
+      {
+        url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+        attribution: "&copy; OpenStreetMap &copy; CARTO",
+      },
+    ],
   },
 };
 
@@ -42,8 +73,8 @@ function makeVehicleIcon(vehicleId, tone, isSelected) {
   return L.divIcon({
     className: "aura-map-marker-wrap",
     html: `<div class="aura-map-pin ${tone} ${isSelected ? "is-active" : ""}"><span>${shortId}</span></div>`,
-    iconSize: isSelected ? [34, 34] : [26, 26],
-    iconAnchor: isSelected ? [17, 17] : [13, 13],
+    iconSize: isSelected ? [36, 36] : [26, 26],
+    iconAnchor: isSelected ? [18, 18] : [13, 13],
   });
 }
 
@@ -51,29 +82,41 @@ function makeChargerIcon() {
   return L.divIcon({
     className: "aura-map-marker-wrap",
     html: `<div class="aura-charger-pin" title="Pune EV Charging Station">⚡</div>`,
-    iconSize: [18, 18],
+    iconSize: [19, 19],
     iconAnchor: [9, 9],
   });
 }
 
-export function LiveRouteMap({ telemetry, path, fleetVehicles = [], puneStations = [], inference, onSelectVehicle }) {
+export function LiveRouteMap({
+  telemetry,
+  path,
+  vehicles = [],
+  fleetVehicles = [],
+  puneStations = [],
+  puneRoutes = {},
+  inference,
+  onSelectVehicle,
+}) {
   const hasMapboxToken = Boolean(MAPBOX_TOKEN && !MAPBOX_TOKEN.includes("YOUR_MAPBOX"));
-  const [tileMode, setTileMode] = useState("street");
-  const [followMode, setFollowMode] = useState(false);
+  const [tileMode, setTileMode] = useState("satellite");
+  const [followMode, setFollowMode] = useState(true);
+  const [showAllFleet, setShowAllFleet] = useState(false);
   const [showChargers, setShowChargers] = useState(true);
   const [tilesLoaded, setTilesLoaded] = useState(0);
-  const [tileError, setTileError] = useState(false);
 
   const mapNodeRef = useRef(null);
   const leafletMapRef = useRef(null);
-  const tileLayerRef = useRef(null);
-  const routeLineRef = useRef(null);
+  const activeTileLayersRef = useRef([]);
+  const corridorLineRef = useRef(null);
   const routeGlowRef = useRef(null);
+  const routeLineRef = useRef(null);
   const fleetMarkersRef = useRef(new Map());
   const chargerMarkersRef = useRef([]);
+  const lastVehicleIdRef = useRef("");
   const mapboxRef = useRef(null);
   const mapboxMarkerRef = useRef(null);
-  const hasAutoFittedRef = useRef(false);
+
+  const activeVehicleId = telemetry?.vehicle_id || vehicles[0] || "EV-AURA-001";
 
   const validCoords = useMemo(
     () =>
@@ -90,7 +133,7 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], puneStations
     Number(telemetry.latitude) < 25 &&
     Number(telemetry.longitude) > 65;
 
-  // Optional Mapbox GL path if user provides a real VITE_MAPBOX_TOKEN
+  // Optional Mapbox GL path if user configures a real VITE_MAPBOX_TOKEN
   useEffect(() => {
     if (!hasMapboxToken || !mapNodeRef.current || mapboxRef.current) return undefined;
     let cancelled = false;
@@ -106,24 +149,12 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], puneStations
           container: mapNodeRef.current,
           style: MAP_STYLE,
           center,
-          zoom: 12,
+          zoom: 15,
           attributionControl: false,
         });
         mapboxRef.current = map;
         map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), "bottom-right");
         mapboxMarkerRef.current = new mapboxgl.Marker({ color: "#22c9a2" }).setLngLat(center).addTo(map);
-        map.on("load", () => {
-          map.addSource("telemetry-path", {
-            type: "geojson",
-            data: { type: "Feature", geometry: { type: "LineString", coordinates: [] } },
-          });
-          map.addLayer({
-            id: "telemetry-path-line",
-            type: "line",
-            source: "telemetry-path",
-            paint: { "line-color": "#22c9a2", "line-width": 3.5, "line-opacity": 0.85 },
-          });
-        });
       })
       .catch((err) => console.error("Mapbox load error:", err));
 
@@ -135,25 +166,7 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], puneStations
     };
   }, [hasMapboxToken]);
 
-  useEffect(() => {
-    if (!hasMapboxToken || !hasCurrentCoord || !mapboxRef.current || !mapboxMarkerRef.current) return;
-    const pt = [Number(telemetry.longitude), Number(telemetry.latitude)];
-    mapboxMarkerRef.current.setLngLat(pt);
-    if (followMode) mapboxRef.current.easeTo({ center: pt, duration: 450 });
-  }, [hasMapboxToken, telemetry?.latitude, telemetry?.longitude, hasCurrentCoord, followMode]);
-
-  useEffect(() => {
-    const map = mapboxRef.current;
-    if (!hasMapboxToken || !map?.isStyleLoaded()) return;
-    const source = map.getSource("telemetry-path");
-    if (!source) return;
-    source.setData({
-      type: "Feature",
-      geometry: { type: "LineString", coordinates: validCoords.map(([lat, lon]) => [lon, lat]) },
-    });
-  }, [hasMapboxToken, validCoords]);
-
-  // Token-free Leaflet interactive street map centered on Pune, India
+  // Token-free realistic Satellite Hybrid + Street Leaflet map
   useEffect(() => {
     if (hasMapboxToken || !mapNodeRef.current || leafletMapRef.current) return undefined;
     const initial = hasCurrentCoord
@@ -161,14 +174,21 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], puneStations
       : PUNE_CENTER;
     const map = L.map(mapNodeRef.current, {
       center: initial,
-      zoom: 12,
+      zoom: 15,
       zoomControl: true,
       attributionControl: true,
     });
-    const glow = L.polyline([], { color: "#138a72", weight: 8, opacity: 0.25 }).addTo(map);
-    const line = L.polyline([], { color: "#1ab896", weight: 4, opacity: 0.95 }).addTo(map);
+    const corridor = L.polyline([], {
+      color: "#94a3b8",
+      weight: 3,
+      opacity: 0.65,
+      dashArray: "6 6",
+    }).addTo(map);
+    const glow = L.polyline([], { color: "#138a72", weight: 9, opacity: 0.35 }).addTo(map);
+    const line = L.polyline([], { color: "#22e6bc", weight: 4.5, opacity: 1.0 }).addTo(map);
 
     leafletMapRef.current = map;
+    corridorLineRef.current = corridor;
     routeGlowRef.current = glow;
     routeLineRef.current = line;
 
@@ -183,45 +203,53 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], puneStations
       fleetMarkersRef.current.clear();
       chargerMarkersRef.current.forEach((m) => m.remove());
       chargerMarkersRef.current = [];
+      activeTileLayersRef.current.forEach((l) => l.remove());
+      activeTileLayersRef.current = [];
       map.remove();
       leafletMapRef.current = null;
-      tileLayerRef.current = null;
-      routeLineRef.current = null;
-      routeGlowRef.current = null;
     };
   }, [hasMapboxToken]);
 
+  // Switch between Satellite Hybrid (Google-Maps-style), Street, and Dark layers
   useEffect(() => {
     const map = leafletMapRef.current;
     if (hasMapboxToken || !map) return;
-    if (tileLayerRef.current) tileLayerRef.current.remove();
-    setTileError(false);
-    const cfg = TILE_LAYERS[tileMode] || TILE_LAYERS.street;
-    const layer = L.tileLayer(cfg.url, {
-      attribution: cfg.attribution,
-      maxZoom: 19,
+    activeTileLayersRef.current.forEach((l) => l.remove());
+    activeTileLayersRef.current = [];
+
+    const cfg = TILE_MODES[tileMode] || TILE_MODES.satellite;
+    cfg.layers.forEach((spec, idx) => {
+      const layer = L.tileLayer(spec.url, {
+        attribution: spec.attribution,
+        maxZoom: 19,
+        zIndex: idx + 1,
+      });
+      if (idx === 0) {
+        layer.on("tileload", () => setTilesLoaded((n) => n + 1));
+      }
+      layer.addTo(map);
+      activeTileLayersRef.current.push(layer);
     });
-    layer.on("tileload", () => setTilesLoaded((n) => n + 1));
-    layer.on("tileerror", () => {
-      setTileError(true);
-      if (tileMode === "street") setTileMode("voyager");
-    });
-    layer.addTo(map);
-    tileLayerRef.current = layer;
   }, [tileMode, hasMapboxToken]);
 
+  // Update the selected car's road corridor & live trail; zoom directly onto that car when switched
   useEffect(() => {
     const map = leafletMapRef.current;
     if (hasMapboxToken || !map) return;
+    const planned = puneRoutes[activeVehicleId] || [];
+    corridorLineRef.current?.setLatLngs(planned);
     routeGlowRef.current?.setLatLngs(validCoords);
     routeLineRef.current?.setLatLngs(validCoords);
-    if (followMode && hasCurrentCoord) {
-      map.panTo([Number(telemetry.latitude), Number(telemetry.longitude)], {
-        animate: true,
-        duration: 0.45,
-      });
+
+    const switchedVehicle = lastVehicleIdRef.current !== activeVehicleId;
+    if (switchedVehicle && hasCurrentCoord) {
+      lastVehicleIdRef.current = activeVehicleId;
+      setFollowMode(true);
+      map.setView([Number(telemetry.latitude), Number(telemetry.longitude)], 15, { animate: true });
+    } else if (!showAllFleet && followMode && hasCurrentCoord) {
+      map.panTo([Number(telemetry.latitude), Number(telemetry.longitude)], { animate: true, duration: 0.45 });
     }
-  }, [hasMapboxToken, validCoords, followMode, hasCurrentCoord, telemetry?.latitude, telemetry?.longitude]);
+  }, [hasMapboxToken, activeVehicleId, puneRoutes, validCoords, followMode, showAllFleet, hasCurrentCoord, telemetry?.latitude, telemetry?.longitude]);
 
   // Plot Kaggle Pune EV charging stations
   useEffect(() => {
@@ -241,15 +269,17 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], puneStations
     }
   }, [hasMapboxToken, puneStations, showChargers]);
 
-  // Plot all 5 vehicles independently across Pune corridors
+  // Render EITHER only the selected car (default separate view) OR all 5 cars when toggled
   useEffect(() => {
     const map = leafletMapRef.current;
     if (hasMapboxToken || !map) return;
 
     const vehiclesToPlot = new Map();
-    for (const v of fleetVehicles) {
-      if (Number.isFinite(Number(v.latitude)) && Number.isFinite(Number(v.longitude)) && Number(v.latitude) < 25) {
-        vehiclesToPlot.set(v.vehicle_id, v);
+    if (showAllFleet) {
+      for (const v of fleetVehicles) {
+        if (Number.isFinite(Number(v.latitude)) && Number.isFinite(Number(v.longitude)) && Number(v.latitude) < 25) {
+          vehiclesToPlot.set(v.vehicle_id, v);
+        }
       }
     }
     if (telemetry?.vehicle_id && hasCurrentCoord) {
@@ -267,20 +297,19 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], puneStations
       }
     }
 
-    const allPts = [];
     for (const [id, v] of vehiclesToPlot.entries()) {
       const pos = [Number(v.latitude), Number(v.longitude)];
-      allPts.push(pos);
-      const isSelected = id === telemetry?.vehicle_id;
+      const isSelected = id === activeVehicleId;
       const tone = statusTone(v, isSelected, inference);
       const icon = makeVehicleIcon(id, tone, isSelected);
-      const tooltipHtml = `<strong>${id}</strong><br/>SoC ${fmt(v.soc_reported, "%")} · ${fmt(v.speed_kmh, " km/h")}`;
+      const tooltipHtml = `<strong>${id}</strong><br/>${CORRIDOR_NAMES[id] || "Pune Corridor"}<br/>SoC ${fmt(v.soc_reported, "%")} · ${fmt(v.speed_kmh, " km/h")}`;
 
       let marker = fleetMarkersRef.current.get(id);
       if (!marker) {
         marker = L.marker(pos, { icon, zIndexOffset: isSelected ? 500 : 100 }).addTo(map);
         marker.bindTooltip(tooltipHtml, { direction: "top", offset: [0, -12] });
         marker.on("click", () => {
+          setShowAllFleet(false);
           setFollowMode(true);
           onSelectVehicle?.(v);
         });
@@ -292,88 +321,119 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], puneStations
         marker.setTooltipContent(tooltipHtml);
       }
     }
+  }, [hasMapboxToken, showAllFleet, fleetVehicles, telemetry, hasCurrentCoord, activeVehicleId, inference, onSelectVehicle]);
 
-    // Fit full Pune fleet view once on first load so all 5 separate cars are visible immediately
-    if (!hasAutoFittedRef.current && allPts.length >= 2) {
-      hasAutoFittedRef.current = true;
-      map.fitBounds(L.latLngBounds(allPts), { padding: [36, 36], maxZoom: 13 });
-    }
-  }, [hasMapboxToken, fleetVehicles, telemetry, hasCurrentCoord, inference, onSelectVehicle]);
-
-  const fitFleetBounds = () => {
+  const toggleFleetView = () => {
     const map = leafletMapRef.current;
+    const next = !showAllFleet;
+    setShowAllFleet(next);
     if (!map) return;
-    const pts = [];
-    for (const v of fleetVehicles) {
-      if (Number.isFinite(Number(v.latitude)) && Number.isFinite(Number(v.longitude)) && Number(v.latitude) < 25) {
-        pts.push([Number(v.latitude), Number(v.longitude)]);
+    if (next) {
+      const pts = fleetVehicles
+        .filter((v) => Number.isFinite(Number(v.latitude)) && Number.isFinite(Number(v.longitude)) && Number(v.latitude) < 25)
+        .map((v) => [Number(v.latitude), Number(v.longitude)]);
+      if (pts.length >= 2) {
+        setFollowMode(false);
+        map.fitBounds(L.latLngBounds(pts), { padding: [36, 36], maxZoom: 13 });
       }
-    }
-    if (pts.length >= 2) {
-      setFollowMode(false);
-      map.fitBounds(L.latLngBounds(pts), { padding: [36, 36], maxZoom: 13 });
-    } else if (validCoords.length >= 2) {
-      setFollowMode(false);
-      map.fitBounds(L.latLngBounds(validCoords), { padding: [36, 36], maxZoom: 14 });
+    } else if (hasCurrentCoord) {
+      setFollowMode(true);
+      map.setView([Number(telemetry.latitude), Number(telemetry.longitude)], 15, { animate: true });
     }
   };
+
+  const carList = vehicles.length ? vehicles : ["EV-AURA-001", "EV-AURA-002", "EV-AURA-003", "EV-AURA-004", "EV-AURA-005"];
 
   return (
     <section className="panel map-panel">
       <div className="panel-heading map-heading">
         <div>
-          <div className="eyebrow">PUNE FLEET GPS · KAGGLE CHARGING INFRASTRUCTURE</div>
-          <h2>Pune live fleet map</h2>
+          <div className="eyebrow">SEPARATE PER-VEHICLE ROAD VIEW · {CORRIDOR_NAMES[activeVehicleId] || "PUNE, INDIA"}</div>
+          <h2>{activeVehicleId} live map</h2>
         </div>
         <div className="map-controls">
           {!hasMapboxToken && (
             <>
               <button
                 type="button"
-                className={`utility-button map-btn ${followMode ? "primary" : ""}`}
-                onClick={() => setFollowMode((f) => !f)}
+                className={`utility-button map-btn ${followMode && !showAllFleet ? "primary" : ""}`}
+                onClick={() => {
+                  setShowAllFleet(false);
+                  setFollowMode((f) => !f);
+                  if (hasCurrentCoord && leafletMapRef.current) {
+                    leafletMapRef.current.setView([Number(telemetry.latitude), Number(telemetry.longitude)], 15, { animate: true });
+                  }
+                }}
               >
-                {followMode ? "Following" : "Follow"}
+                {followMode ? "Locked on Car" : "Focus Car"}
               </button>
-              <button type="button" className="utility-button map-btn" onClick={fitFleetBounds}>
-                Fit Pune Fleet
+              <button
+                type="button"
+                className={`utility-button map-btn ${showAllFleet ? "primary" : ""}`}
+                onClick={toggleFleetView}
+              >
+                {showAllFleet ? "Single Car" : "All 5 Cars"}
               </button>
               <button
                 type="button"
                 className={`utility-button map-btn ${showChargers ? "primary" : ""}`}
                 onClick={() => setShowChargers((c) => !c)}
               >
-                ⚡ Chargers ({puneStations.length})
+                ⚡ ({puneStations.length})
               </button>
               <button
                 type="button"
                 className="utility-button map-btn"
-                onClick={() => setTileMode((m) => (m === "street" ? "dark" : m === "dark" ? "voyager" : "street"))}
+                onClick={() => setTileMode((m) => (m === "satellite" ? "street" : m === "street" ? "dark" : "satellite"))}
               >
-                {tileMode === "street" ? "Dark" : tileMode === "dark" ? "Voyager" : "OSM"}
+                {tileMode === "satellite" ? "Street View" : tileMode === "street" ? "Dark View" : "Satellite View"}
               </button>
             </>
           )}
           <span className="map-live">
             <i />
-            {hasMapboxToken ? "Mapbox Live" : tileError && tilesLoaded === 0 ? "Tiles Retrying" : "Pune OSM Live"}
+            {hasMapboxToken ? "Mapbox Live" : tilesLoaded > 0 ? `${TILE_MODES[tileMode].label} Live` : "Loading Map"}
           </span>
         </div>
+      </div>
+
+      <div className="car-view-tabs" role="tablist" aria-label="Separate car map views">
+        {carList.map((vid) => {
+          const vObj = fleetVehicles.find((item) => item.vehicle_id === vid) || { vehicle_id: vid };
+          const active = vid === activeVehicleId;
+          return (
+            <button
+              key={vid}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={`car-tab-btn ${active ? "active" : ""}`}
+              onClick={() => {
+                setShowAllFleet(false);
+                setFollowMode(true);
+                onSelectVehicle?.(vObj);
+              }}
+            >
+              <strong>{vid.replace("EV-AURA-", "Car ")}</strong>
+              <span>{CORRIDOR_NAMES[vid]?.split(" → ")[0] || "Pune"}</span>
+            </button>
+          );
+        })}
       </div>
 
       <div className="map-canvas">
         <div ref={mapNodeRef} className="mapbox-canvas" />
         <div className="map-coordinate">
           {hasCurrentCoord
-            ? `${Number(telemetry.latitude).toFixed(4)}°N, ${Number(telemetry.longitude).toFixed(4)}°E · ${validCoords.length} pts`
+            ? `${activeVehicleId} · ${Number(telemetry.latitude).toFixed(4)}°N, ${Number(telemetry.longitude).toFixed(4)}°E · ${validCoords.length} road pts`
             : "Pune, IN · Awaiting GPS"}
         </div>
       </div>
 
       <div className="map-footer">
         <div>
-          <span className="footer-label">VEHICLE</span>
-          <strong>{telemetry?.vehicle_id || "No vehicle selected"}</strong>
+          <span className="footer-label">ACTIVE VEHICLE</span>
+          <strong>{telemetry?.vehicle_id || activeVehicleId}</strong>
         </div>
         <div>
           <span className="footer-label">SPEED</span>
