@@ -579,11 +579,11 @@ a{
   display:block
 }
 .map-canvas{
-  height:248px;
+  height:320px;
   border-radius:7px;
   overflow:hidden;
   position:relative;
-  background:#162725
+  background:#e6ecea
 }
 .mapbox-canvas{
   position:absolute;

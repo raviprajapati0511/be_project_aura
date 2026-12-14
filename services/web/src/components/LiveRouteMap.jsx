@@ -13,12 +13,16 @@ function fmt(value, suffix = "") {
 }
 
 const TILE_LAYERS = {
-  dark: {
-    url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+  street: {
+    url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+    attribution: "&copy; OpenStreetMap contributors",
+  },
+  voyager: {
+    url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
     attribution: "&copy; OpenStreetMap &copy; CARTO",
   },
-  street: {
-    url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+  dark: {
+    url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
     attribution: "&copy; OpenStreetMap &copy; CARTO",
   },
 };
@@ -44,8 +48,10 @@ function makeVehicleIcon(vehicleId, tone, isSelected) {
 
 export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, onSelectVehicle }) {
   const hasMapboxToken = Boolean(MAPBOX_TOKEN && !MAPBOX_TOKEN.includes("YOUR_MAPBOX"));
-  const [tileMode, setTileMode] = useState("dark");
+  const [tileMode, setTileMode] = useState("street");
   const [followMode, setFollowMode] = useState(true);
+  const [tilesLoaded, setTilesLoaded] = useState(0);
+  const [tileError, setTileError] = useState(false);
 
   const mapNodeRef = useRef(null);
   const leafletMapRef = useRef(null);
@@ -55,6 +61,7 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
   const fleetMarkersRef = useRef(new Map());
   const mapboxRef = useRef(null);
   const mapboxMarkerRef = useRef(null);
+  const hasAutoFittedRef = useRef(false);
 
   const validCoords = useMemo(
     () =>
@@ -74,8 +81,8 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
     if (!hasMapboxToken || !mapNodeRef.current || mapboxRef.current) return undefined;
     let cancelled = false;
     let map;
-    import("mapbox-gl")
-      .then(({ default: mapboxgl }) => {
+    Promise.all([import("mapbox-gl"), import("mapbox-gl/dist/mapbox-gl.css")])
+      .then(([{ default: mapboxgl }]) => {
         if (cancelled || !mapNodeRef.current) return;
         mapboxgl.accessToken = MAPBOX_TOKEN;
         const center = hasCurrentCoord
@@ -144,19 +151,20 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
       zoomControl: true,
       attributionControl: true,
     });
-    const layer = L.tileLayer(TILE_LAYERS[tileMode].url, {
-      attribution: TILE_LAYERS[tileMode].attribution,
-      maxZoom: 19,
-    }).addTo(map);
-    const glow = L.polyline([], { color: "#21b89a", weight: 8, opacity: 0.22 }).addTo(map);
-    const line = L.polyline([], { color: "#29d3af", weight: 3.5, opacity: 0.95 }).addTo(map);
+    const glow = L.polyline([], { color: "#138a72", weight: 8, opacity: 0.25 }).addTo(map);
+    const line = L.polyline([], { color: "#1ab896", weight: 4, opacity: 0.95 }).addTo(map);
 
     leafletMapRef.current = map;
-    tileLayerRef.current = layer;
     routeGlowRef.current = glow;
     routeLineRef.current = line;
 
+    const ro = new ResizeObserver(() => map.invalidateSize());
+    ro.observe(mapNodeRef.current);
+    const timer = setTimeout(() => map.invalidateSize(), 200);
+
     return () => {
+      clearTimeout(timer);
+      ro.disconnect();
       fleetMarkersRef.current.forEach((m) => m.remove());
       fleetMarkersRef.current.clear();
       map.remove();
@@ -171,18 +179,31 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
     const map = leafletMapRef.current;
     if (hasMapboxToken || !map) return;
     if (tileLayerRef.current) tileLayerRef.current.remove();
-    tileLayerRef.current = L.tileLayer(TILE_LAYERS[tileMode].url, {
-      attribution: TILE_LAYERS[tileMode].attribution,
+    setTileError(false);
+    const cfg = TILE_LAYERS[tileMode] || TILE_LAYERS.street;
+    const layer = L.tileLayer(cfg.url, {
+      attribution: cfg.attribution,
       maxZoom: 19,
-    }).addTo(map);
+    });
+    layer.on("tileload", () => setTilesLoaded((n) => n + 1));
+    layer.on("tileerror", () => {
+      setTileError(true);
+      if (tileMode === "street") setTileMode("voyager");
+    });
+    layer.addTo(map);
+    tileLayerRef.current = layer;
   }, [tileMode, hasMapboxToken]);
 
   useEffect(() => {
-    if (hasMapboxToken || !leafletMapRef.current) return;
+    const map = leafletMapRef.current;
+    if (hasMapboxToken || !map) return;
     routeGlowRef.current?.setLatLngs(validCoords);
     routeLineRef.current?.setLatLngs(validCoords);
-    if (followMode && hasCurrentCoord) {
-      leafletMapRef.current.panTo([Number(telemetry.latitude), Number(telemetry.longitude)], {
+    if (!hasAutoFittedRef.current && validCoords.length >= 2) {
+      hasAutoFittedRef.current = true;
+      map.fitBounds(L.latLngBounds(validCoords), { padding: [32, 32], maxZoom: 14 });
+    } else if (followMode && hasCurrentCoord) {
+      map.panTo([Number(telemetry.latitude), Number(telemetry.longitude)], {
         animate: true,
         duration: 0.45,
       });
@@ -277,15 +298,15 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
               <button
                 type="button"
                 className="utility-button map-btn"
-                onClick={() => setTileMode((m) => (m === "dark" ? "street" : "dark"))}
+                onClick={() => setTileMode((m) => (m === "street" ? "dark" : m === "dark" ? "voyager" : "street"))}
               >
-                {tileMode === "dark" ? "Street" : "Dark"}
+                {tileMode === "street" ? "Dark" : tileMode === "dark" ? "Voyager" : "OSM"}
               </button>
             </>
           )}
           <span className="map-live">
             <i />
-            {hasMapboxToken ? "Mapbox Live" : "OSM Live"}
+            {hasMapboxToken ? "Mapbox Live" : tileError && tilesLoaded === 0 ? "Tiles Retrying" : "OSM Live"}
           </span>
         </div>
       </div>
