@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 function fmt(value, suffix = "", digits = 1) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
@@ -107,13 +107,28 @@ export function ReasoningVisuals({ inference }) {
   );
 }
 
-export function CyberPhysicalSandbox({ apiUrl, vehicleId, securitySummary, onInjected }) {
+export function CyberPhysicalSandbox({ apiUrl, ingestUrl, vehicleId, inference, securitySummary, onInjected, onRefreshSecurity }) {
   const [canPreset, setCanPreset] = useState("dos");
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
   const [canResult, setCanResult] = useState(null);
   const [advResult, setAdvResult] = useState(null);
   const [lastScenario, setLastScenario] = useState(null);
+  const [auditLog, setAuditLog] = useState([]);
+
+  const loadAuditLog = async () => {
+    try {
+      const resp = await fetch(`${apiUrl}/security/audit-log`);
+      if (resp.ok) {
+        const data = await resp.json();
+        setAuditLog(data.items || []);
+      }
+    } catch { /* Handled by periodic API health check */ }
+  };
+
+  useEffect(() => {
+    loadAuditLog();
+  }, [apiUrl]);
 
   const runScenario = async (scenario) => {
     if (!vehicleId || busy) return;
@@ -127,13 +142,19 @@ export function CyberPhysicalSandbox({ apiUrl, vehicleId, securitySummary, onInj
           vehicle_id: vehicleId,
           scenario,
           can_preset: scenario === "cyber_attack" ? canPreset : "benign",
+          hold: scenario !== "benign",
         }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Scenario injection failed");
       setLastScenario(data);
       if (data.can_result) setCanResult(data.can_result);
-      setStatusMsg(`Injected ${scenario.replaceAll("_", " ")} → ${data.inference?.reasoning?.label?.replaceAll("_", " ")}`);
+      setStatusMsg(
+        scenario === "benign"
+          ? `Reset ${vehicleId} to normal live telemetry`
+          : `Pinned ${scenario.replaceAll("_", " ")} → ${data.inference?.reasoning?.label?.replaceAll("_", " ")}`,
+      );
+      await loadAuditLog();
       onInjected?.(data.inference);
     } catch (err) {
       setStatusMsg(err.message || "Injection failed");
@@ -157,6 +178,7 @@ export function CyberPhysicalSandbox({ apiUrl, vehicleId, securitySummary, onInj
       if (!response.ok) throw new Error(data.detail || "CAN inference failed");
       setCanResult(data);
       setStatusMsg(`HCRL ${preset} window scored: ${data.predicted_class} (intrusion ${fmt(data.intrusion_score, "", 2)})`);
+      await loadAuditLog();
       onInjected?.();
     } catch (err) {
       setStatusMsg(err.message || "CAN inference failed");
@@ -186,6 +208,33 @@ export function CyberPhysicalSandbox({ apiUrl, vehicleId, securitySummary, onInj
     }
   };
 
+  const probeFirewall = async (kind) => {
+    if (!ingestUrl || busy) return;
+    setBusy(true);
+    try {
+      const body = kind === "malformed"
+        ? "{invalid-json-probe"
+        : JSON.stringify({ vehicle_id: vehicleId || "EV-AURA-001", pack_voltage: 9999, soc_reported: 180 });
+      const resp = await fetch(`${ingestUrl}/ingest`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+      });
+      const resJson = await resp.json().catch(() => ({}));
+      setStatusMsg(`Ingest firewall blocked ${kind} probe with HTTP ${resp.status} (${resJson.error || "rejected"})`);
+      onRefreshSecurity?.();
+    } catch (err) {
+      setStatusMsg(err.message || "Firewall probe failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearAudit = async () => {
+    await fetch(`${apiUrl}/security/audit-log`, { method: "DELETE" }).catch(() => {});
+    setAuditLog([]);
+  };
+
   const presetOptions = [
     ["benign", "Benign CAN"],
     ["dos", "DoS Flood"],
@@ -193,6 +242,11 @@ export function CyberPhysicalSandbox({ apiUrl, vehicleId, securitySummary, onInj
     ["rpm_spoofing", "RPM Spoofing"],
     ["gear_spoofing", "Gear Spoofing"],
   ];
+
+  const classProbs = canResult?.mean_class_probabilities
+    ? Object.entries(canResult.mean_class_probabilities).sort((a, b) => b[1] - a[1])
+    : [];
+  const activeHold = inference?.sandbox_hold || lastScenario?.sandbox_hold;
 
   return (
     <section className="panel cyber-panel" id="security">
@@ -203,7 +257,7 @@ export function CyberPhysicalSandbox({ apiUrl, vehicleId, securitySummary, onInj
         </div>
         <span className={`health-pill ${canResult && canResult.intrusion_score >= 0.7 ? "warning" : "healthy"}`}>
           <i />
-          {canResult ? `CAN: ${canResult.predicted_class}` : "Ready"}
+          {canResult ? `CAN: ${canResult.predicted_class}` : "Firewall Live"}
         </span>
       </div>
 
@@ -214,9 +268,20 @@ export function CyberPhysicalSandbox({ apiUrl, vehicleId, securitySummary, onInj
       </div>
 
       <div className="sandbox-group">
-        <div className="section-caption">TABLE V CO-SIMULATION SCENARIOS <span>Inject into {vehicleId || "vehicle"}</span></div>
+        <div className="section-caption">INGESTION FIREWALL PROBES <span>Test HTTP /ingest validation</span></div>
         <div className="sandbox-buttons">
-          <button className="utility-button" disabled={busy || !vehicleId} onClick={() => runScenario("benign")}>Normal Drive</button>
+          <button className="utility-button" disabled={busy} onClick={() => probeFirewall("invalid_payload")}>Test Invalid Payload</button>
+          <button className="utility-button" disabled={busy} onClick={() => probeFirewall("malformed")}>Test Malformed JSON</button>
+        </div>
+      </div>
+
+      <div className="sandbox-group">
+        <div className="section-caption">
+          TABLE V CO-SIMULATION SCENARIOS
+          <span>{activeHold ? `Pinned: ${activeHold.scenario} (${activeHold.seconds_left}s)` : `Inject into ${vehicleId || "vehicle"}`}</span>
+        </div>
+        <div className="sandbox-buttons">
+          <button className="utility-button primary" disabled={busy || !vehicleId} onClick={() => runScenario("benign")}>Normal Drive (Reset)</button>
           <button className="utility-button" disabled={busy || !vehicleId} onClick={() => runScenario("sensor_fault")}>Sensor Drift</button>
           <button className="utility-button warn" disabled={busy || !vehicleId} onClick={() => runScenario("component_fault")}>Component Fault</button>
           <button className="utility-button danger" disabled={busy || !vehicleId} onClick={() => runScenario("cyber_attack")}>Cyberattack + CAN</button>
@@ -253,6 +318,18 @@ export function CyberPhysicalSandbox({ apiUrl, vehicleId, securitySummary, onInj
               <span>Charging: <strong>{lastScenario.inference.advisory_action}</strong></span>
             )}
           </div>
+
+          {classProbs.length > 0 && (
+            <div className="can-probs-row">
+              {classProbs.map(([cls, p]) => (
+                <div className="prob-chip" key={cls}>
+                  <span>{cls.replaceAll("_", " ")}</span>
+                  <strong>{Math.round(Number(p) * 100)}%</strong>
+                </div>
+              ))}
+            </div>
+          )}
+
           {canResult.top_drivers?.length > 0 && (
             <div className="can-drivers">
               {canResult.top_drivers.slice(0, 4).map((d) => (
@@ -265,6 +342,27 @@ export function CyberPhysicalSandbox({ apiUrl, vehicleId, securitySummary, onInj
                 </div>
               ))}
             </div>
+          )}
+
+          {canResult.sample_frames?.length > 0 && (
+            <details className="can-frames-details">
+              <summary>Inspect raw HCRL CAN frames ({canResult.sample_frames.length} of 100 shown)</summary>
+              <div className="can-frames-wrap">
+                <table className="can-frames-table">
+                  <thead><tr><th>Timestamp</th><th>CAN ID</th><th>DLC</th><th>Payload Hex</th></tr></thead>
+                  <tbody>
+                    {canResult.sample_frames.map((f, idx) => (
+                      <tr key={idx}>
+                        <td>{Number(f.timestamp).toFixed(4)}</td>
+                        <td>0x{String(f.can_id).replace(/^0x/i, "").toUpperCase()}</td>
+                        <td>{f.dlc}</td>
+                        <td>{(f.data || []).join(" ").toUpperCase()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
           )}
         </div>
       )}
@@ -279,6 +377,23 @@ export function CyberPhysicalSandbox({ apiUrl, vehicleId, securitySummary, onInj
               <div className={`adv-chip ${v.robust_pass ? "pass" : "fail"}`} key={v.perturbation}>
                 <strong>{v.description}</strong>
                 <span>{v.predicted_class} ({fmt(v.intrusion_score, "", 2)}) · {v.robust_pass ? "PASS" : "EVADED"}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {auditLog.length > 0 && (
+        <div className="audit-box">
+          <div className="section-caption">
+            AUTOMATIC SAFETY &amp; SECURITY AUDIT LOG (SEC. XI.D)
+            <button type="button" className="audit-clear-btn" onClick={clearAudit}>Clear</button>
+          </div>
+          <div className="audit-list">
+            {auditLog.slice(0, 4).map((item, idx) => (
+              <div className="audit-row" key={`${item.ts}-${idx}`}>
+                <strong>{item.vehicle_id} · {item.hypothesis.replaceAll("_", " ")}</strong>
+                <span>Action: {item.action} · {item.trigger}</span>
               </div>
             ))}
           </div>

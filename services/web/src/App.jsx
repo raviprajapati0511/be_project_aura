@@ -139,6 +139,13 @@ function App() {
     return () => { active = false; };
   }, []);
 
+  const refreshSecurity = useCallback(async () => {
+    try {
+      const response = await fetch(`${INGEST_URL}/security/summary`);
+      if (response.ok) setSecuritySummary(await response.json());
+    } catch { /* Handled by periodic poll */ }
+  }, []);
+
   useEffect(() => {
     let active = true;
     const load = async () => {
@@ -379,7 +386,15 @@ function App() {
               {inference?.charging?.safety_restricted && <div className="module-note shield-alert">Policy proposed <strong>{inference.charging.proposed_action}</strong>; safety shield enforced <strong>{inference.charging.recommended_action}</strong> ({(inference.charging.restriction_reason || "safety_constraint").replaceAll("_", " ")}).</div>}
               <div className="module-note">Research simulator only. Tariff and grid conditions are generated for the demo; this does not control a real charger.</div>
             </section>
-            <CyberPhysicalSandbox apiUrl={API_URL} vehicleId={vehicleId} securitySummary={securitySummary} onInjected={refreshInference} />
+            <CyberPhysicalSandbox
+              apiUrl={API_URL}
+              ingestUrl={INGEST_URL}
+              vehicleId={vehicleId}
+              inference={inference}
+              securitySummary={securitySummary}
+              onInjected={refreshInference}
+              onRefreshSecurity={refreshSecurity}
+            />
           </section>
 
           <section className="secondary-grid">

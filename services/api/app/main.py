@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 import math
 import os
+import time
 from typing import Any
 import urllib.error
 import urllib.request
@@ -37,6 +38,43 @@ def _load_pune_stations() -> list[dict[str, Any]]:
 
 
 PUNE_STATIONS = _load_pune_stations()
+SANDBOX_HOLDS: dict[str, dict[str, Any]] = {}
+AUDIT_LOG: list[dict[str, Any]] = []
+
+
+def _record_audit(vehicle_id: str, trigger: str, hypothesis: str, action: str, detail: str) -> None:
+    entry = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "vehicle_id": vehicle_id,
+        "trigger": trigger,
+        "hypothesis": hypothesis,
+        "action": action,
+        "detail": detail,
+    }
+    AUDIT_LOG.insert(0, entry)
+    del AUDIT_LOG[30:]
+
+
+def _active_hold(vehicle_id: str | None) -> dict[str, Any] | None:
+    if not vehicle_id:
+        return None
+    hold = SANDBOX_HOLDS.get(vehicle_id)
+    if not hold:
+        return None
+    if time.time() > float(hold.get("expires_at", 0)):
+        SANDBOX_HOLDS.pop(vehicle_id, None)
+        return None
+    return hold
+
+
+def _apply_sandbox_hold(vehicle_id: str, rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    hold = _active_hold(vehicle_id)
+    if not hold or not rows:
+        return rows, None
+    patched = [dict(r) for r in rows]
+    overrides = hold.get("overrides") or {}
+    patched[-1] = {**patched[-1], **overrides}
+    return patched, {"scenario": hold.get("scenario"), "seconds_left": max(0, int(hold["expires_at"] - time.time()))}
 
 
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -133,12 +171,15 @@ def inference(
     rows = db.fetch_recent(vehicle_id, limit)
     if not rows:
         raise HTTPException(status_code=404, detail="no telemetry found")
+    target_vid = str(rows[-1].get("vehicle_id") or vehicle_id or "")
+    rows, hold_info = _apply_sandbox_hold(target_vid, rows)
     result = models.predict(rows)
     latest = encode_row(rows[-1])
     return {
         "vehicle_id": latest["vehicle_id"],
         "time": latest["time"],
         "latest": latest,
+        "sandbox_hold": hold_info,
         "anomaly": result.anomaly,
         "anomaly_score": result.anomaly_score,
         "autoencoder_anomaly": result.autoencoder_anomaly,
@@ -169,8 +210,9 @@ def fleet_summary():
         rows = db.fetch_recent(row["vehicle_id"], limit=40)
         if not rows:
             continue
+        rows, _hold = _apply_sandbox_hold(row["vehicle_id"], rows)
         result = models.predict(rows)
-        vehicle = encode_row(row)
+        vehicle = encode_row(rows[-1])
         vehicles_list.append({
             **vehicle,
             "estimated_soc_pct": result.estimated_soc_pct,
@@ -312,14 +354,51 @@ def can_demo_inject(payload: dict[str, Any] = Body(...)):
     can_result["preset"] = preset
     can_result["source_capture"] = demo[preset].get("source_capture")
     can_result["split"] = demo[preset].get("split")
+    can_result["sample_frames"] = frames[:6]
 
     if attach:
         attached = db.store_can_anomaly_score(vehicle_id, can_result["intrusion_score"])
         if not attached:
             raise HTTPException(status_code=404, detail=f"no telemetry found for {vehicle_id}")
+        if can_result["intrusion_score"] >= 0.5:
+            SANDBOX_HOLDS[vehicle_id] = {
+                "scenario": f"can_{preset}",
+                "expires_at": time.time() + 45.0,
+                "overrides": {"can_anomaly_score": can_result["intrusion_score"]},
+            }
+        else:
+            SANDBOX_HOLDS.pop(vehicle_id, None)
+        _record_audit(
+            vehicle_id,
+            f"can_demo:{preset}",
+            can_result["predicted_class"],
+            "restrict_if_anomalous" if can_result["intrusion_score"] >= 0.5 else "nominal",
+            f"HCRL window scored {can_result['predicted_class']} (score={can_result['intrusion_score']})",
+        )
     can_result["vehicle_id"] = vehicle_id
     can_result["telemetry_score_attached"] = attach
     return can_result
+
+
+@app.get("/security/audit-log")
+def get_audit_log():
+    return {"items": AUDIT_LOG}
+
+
+@app.delete("/security/audit-log")
+def clear_audit_log():
+    AUDIT_LOG.clear()
+    return {"cleared": True}
+
+
+@app.post("/simulation/clear")
+def simulation_clear(payload: dict[str, Any] = Body(default={})):
+    vehicle_id = str(payload.get("vehicle_id") or "").strip()
+    if vehicle_id:
+        SANDBOX_HOLDS.pop(vehicle_id, None)
+    else:
+        SANDBOX_HOLDS.clear()
+    return {"cleared": True, "vehicle_id": vehicle_id or "all"}
 
 
 @app.post("/security/can/adversarial-test")
@@ -348,7 +427,9 @@ def simulation_inject(payload: dict[str, Any] = Body(...)):
     demo = models.load_can_demo_windows()
     can_result = None
     if can_preset in demo and models.can_detector is not None:
-        can_result = models.predict_can(demo[can_preset]["frames"])
+        frames = demo[can_preset]["frames"]
+        can_result = models.predict_can(frames)
+        can_result["sample_frames"] = frames[:6]
         can_score = float(can_result["intrusion_score"])
     else:
         can_score = 0.94 if scenario == "cyber_attack" else 0.02
@@ -404,6 +485,7 @@ def simulation_inject(payload: dict[str, Any] = Body(...)):
         sample["motor_vibration"] = 8.8
         sample["cell_temp_max"] = 43.0
     elif scenario == "benign":
+        SANDBOX_HOLDS.pop(vehicle_id, None)
         # Push a short steady-state sequence so a prior injected spike clears the 20-step window
         for offset_ms in (3, 2, 1):
             clean = dict(sample)
@@ -416,15 +498,41 @@ def simulation_inject(payload: dict[str, Any] = Body(...)):
     if not ingested:
         raise HTTPException(status_code=503, detail="ingestion service unreachable for scenario injection")
 
+    hold = bool(payload.get("hold", True))
+    if scenario != "benign" and hold:
+        hold_fields = {
+            k: sample[k]
+            for k in (
+                "pack_voltage", "pack_current", "cell_temp_max", "motor_temp",
+                "motor_vibration", "power_consumption", "component_health",
+                "failure_probability", "maintenance_type", "speed_kmh", "can_anomaly_score",
+            )
+        }
+        SANDBOX_HOLDS[vehicle_id] = {
+            "scenario": scenario,
+            "expires_at": time.time() + 45.0,
+            "overrides": hold_fields,
+        }
+
     rows = db.fetch_recent(vehicle_id, 80)
+    rows, hold_info = _apply_sandbox_hold(vehicle_id, rows)
     result = models.predict(rows)
+    _record_audit(
+        vehicle_id,
+        f"cosim:{scenario}",
+        result.reasoning.get("label", "unknown"),
+        result.advisory_action,
+        result.reasoning_summary,
+    )
     return {
         "scenario": scenario,
         "can_preset": can_preset,
         "can_result": can_result,
         "ingested": ingested,
+        "sandbox_hold": hold_info,
         "inference": {
             "vehicle_id": vehicle_id,
+            "sandbox_hold": hold_info,
             "reasoning_status": result.reasoning_status,
             "reasoning_summary": result.reasoning_summary,
             "reasoning": result.reasoning,

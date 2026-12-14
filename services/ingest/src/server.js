@@ -49,6 +49,16 @@ const pool = mysql.createPool({
 });
 
 const app = express();
+app.use((req, res, next) => {
+  res.header("Access-Control-Allow-Origin", "*");
+  res.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.header("Access-Control-Allow-Headers", "Content-Type");
+  if (req.method === "OPTIONS") {
+    res.sendStatus(204);
+    return;
+  }
+  next();
+});
 app.use(express.json({ limit: "64kb" }));
 
 const httpServer = createServer(app);
@@ -56,7 +66,14 @@ const io = new Server(httpServer, {
   cors: { origin: "*", methods: ["GET", "POST"] },
 });
 
-const securityCounters = { rejected_payloads: 0, rate_limited: 0, malformed_json: 0, last_rejected_at: null };
+const securityCounters = { rejected_payloads: 0, rate_limited: 0, malformed_json: 0, last_rejected_at: null, recent_events: [] };
+function recordSecurityEvent(type, detail) {
+  securityCounters.last_rejected_at = new Date().toISOString();
+  securityCounters.recent_events = [
+    { ts: securityCounters.last_rejected_at, type, detail },
+    ...securityCounters.recent_events.slice(0, 9),
+  ];
+}
 const ingestWindows = new Map();
 
 app.use("/ingest", (req, res, next) => {
@@ -73,6 +90,7 @@ app.use("/ingest", (req, res, next) => {
   }
   if (window.requests > 120) {
     securityCounters.rate_limited += 1;
+    recordSecurityEvent("rate_limited", `${client} exceeded 120 req/min`);
     res.status(429).json({ error: "rate_limit_exceeded" });
     return;
   }
@@ -222,7 +240,7 @@ app.post("/ingest", async (req, res) => {
   const row = validateTelemetry(req.body);
   if (!row) {
     securityCounters.rejected_payloads += 1;
-    securityCounters.last_rejected_at = new Date().toISOString();
+    recordSecurityEvent("rejected_payload", "Failed physical range or schema check");
     res.status(400).json({ error: "invalid telemetry payload" });
     return;
   }
@@ -261,13 +279,13 @@ app.post("/ingest", async (req, res) => {
 app.use((error, _req, res, _next) => {
   if (error?.type === "entity.too.large") {
     securityCounters.rejected_payloads += 1;
-    securityCounters.last_rejected_at = new Date().toISOString();
+    recordSecurityEvent("payload_too_large", "Body exceeded 64 KB limit");
     res.status(413).json({ error: "payload_too_large" });
     return;
   }
   if (error instanceof SyntaxError && error.status === 400) {
     securityCounters.malformed_json += 1;
-    securityCounters.last_rejected_at = new Date().toISOString();
+    recordSecurityEvent("malformed_json", "Invalid JSON syntax");
     res.status(400).json({ error: "invalid_json" });
     return;
   }
