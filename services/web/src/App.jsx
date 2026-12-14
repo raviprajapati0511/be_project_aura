@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { io } from "socket.io-client";
 import { CyberPhysicalSandbox, ReasoningVisuals, ResearchVisualSuite } from "./components/ResearchPanels";
+import { LiveRouteMap } from "./components/LiveRouteMap";
 
 const INGEST_URL = import.meta.env.VITE_INGEST_URL || "http://localhost:4000";
 const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8000";
-const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN || "";
-const MAP_STYLE = import.meta.env.VITE_MAP_STYLE || "mapbox://styles/mapbox/dark-v11";
 
 const numberFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 const timeFmt = new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -73,72 +72,6 @@ function SparkChart({ points, field, color = "#20b89a", label }) {
       </svg>
       <div className="chart-axis"><span>Oldest</span><span>Latest</span></div>
     </div>
-  );
-}
-
-function MapPanel({ telemetry, path }) {
-  const nodeRef = useRef(null);
-  const mapRef = useRef(null);
-  const markerRef = useRef(null);
-  const pathRef = useRef(path);
-  const hasToken = Boolean(MAPBOX_TOKEN && !MAPBOX_TOKEN.includes("YOUR_MAPBOX"));
-  const coordinates = telemetry && Number.isFinite(Number(telemetry.latitude)) && Number.isFinite(Number(telemetry.longitude));
-
-  useEffect(() => { pathRef.current = path; }, [path]);
-
-  useEffect(() => {
-    if (!hasToken || !nodeRef.current || mapRef.current) return undefined;
-    let cancelled = false;
-    let map;
-    import("mapbox-gl").then(({ default: mapboxgl }) => {
-      if (cancelled || !nodeRef.current) return;
-      mapboxgl.accessToken = MAPBOX_TOKEN;
-      const center = coordinates ? [Number(telemetry.longitude), Number(telemetry.latitude)] : [-122.4194, 37.7749];
-      map = new mapboxgl.Map({ container: nodeRef.current, style: MAP_STYLE, center, zoom: 13, attributionControl: false });
-      mapRef.current = map;
-      map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), "bottom-right");
-      const marker = new mapboxgl.Marker({ color: "#22c9a2" }).setLngLat(center).addTo(map);
-      markerRef.current = marker;
-      map.on("load", () => {
-        map.addSource("telemetry-path", { type: "geojson", data: { type: "Feature", geometry: { type: "LineString", coordinates: [] } } });
-        map.addLayer({ id: "telemetry-path-line", type: "line", source: "telemetry-path", paint: { "line-color": "#22c9a2", "line-width": 3, "line-opacity": 0.8 } });
-        map.getSource("telemetry-path").setData({ type: "Feature", geometry: { type: "LineString", coordinates: pathRef.current.map((p) => [Number(p.longitude), Number(p.latitude)]) } });
-      });
-    }).catch((error) => console.error("Mapbox failed to load:", error));
-    return () => { cancelled = true; map?.remove(); mapRef.current = null; markerRef.current = null; };
-  }, [hasToken]);
-
-  useEffect(() => {
-    if (!coordinates || !mapRef.current || !markerRef.current) return;
-    const point = [Number(telemetry.longitude), Number(telemetry.latitude)];
-    markerRef.current.setLngLat(point);
-    mapRef.current.easeTo({ center: point, duration: 500 });
-  }, [telemetry?.latitude, telemetry?.longitude, coordinates]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map?.isStyleLoaded()) return;
-    const source = map.getSource("telemetry-path");
-    if (!source) return;
-    source.setData({ type: "Feature", geometry: { type: "LineString", coordinates: path.filter((p) => Number.isFinite(Number(p.longitude)) && Number.isFinite(Number(p.latitude))).map((p) => [Number(p.longitude), Number(p.latitude)]) } });
-  }, [path]);
-
-  return (
-    <section className="panel map-panel">
-      <div className="panel-heading map-heading"><div><div className="eyebrow">LIVE VEHICLE POSITION</div><h2>Route overview</h2></div><span className="map-live"><i />Tracking</span></div>
-      <div className="map-canvas">
-        {hasToken ? <div ref={nodeRef} className="mapbox-canvas" /> : (
-          <div className="map-placeholder">
-            <div className="map-street street-a" /><div className="map-street street-b" /><div className="map-street street-c" /><div className="map-block block-a" /><div className="map-block block-b" /><div className="map-block block-c" />
-            <div className="map-route"><span className="route-point point-one" /><span className="route-point point-two" /><span className="route-point point-three" /></div>
-            <div className="map-pin"><span><Icon name="vehicle" size={19} /></span></div>
-            <div className="map-provider">SCHEMATIC MAP · MAPBOX TOKEN REQUIRED</div>
-          </div>
-        )}
-        <div className="map-coordinate"><Icon name="pin" size={14} />{coordinates ? `${Number(telemetry.latitude).toFixed(4)}, ${Number(telemetry.longitude).toFixed(4)}` : "Awaiting GPS signal"}</div>
-      </div>
-      <div className="map-footer"><div><span className="footer-label">VEHICLE</span><strong>{telemetry?.vehicle_id || "No vehicle selected"}</strong></div><div><span className="footer-label">SPEED</span><strong>{fmt(telemetry?.speed_kmh, " km/h")}</strong></div><div><span className="footer-label">ODOMETER</span><strong>{fmt(telemetry?.odometer_km, " km")}</strong></div></div>
-    </section>
   );
 }
 
@@ -389,7 +322,21 @@ function App() {
           </section>
 
           <section className="primary-grid">
-            <div id="route"><MapPanel telemetry={latest} path={path} /></div>
+            <div id="route">
+              <LiveRouteMap
+                telemetry={latest}
+                path={path}
+                fleetVehicles={fleetSummary?.vehicles || []}
+                inference={inference}
+                onSelectVehicle={(vehicle) => {
+                  if (!vehicle?.vehicle_id) return;
+                  setVehicleId(vehicle.vehicle_id);
+                  setPath([]);
+                  setTelemetry(vehicle);
+                  setInference(null);
+                }}
+              />
+            </div>
             <section className={`panel intelligence-panel ${alert ? "has-alert" : ""}`} data-hypothesis={inference?.reasoning?.label || "pending"} id="insights">
               <div className="panel-heading"><div><div className="eyebrow">AURA REASONING</div><h2>System intelligence</h2></div><span className={`health-pill ${!inference ? "pending" : alert ? "warning" : "healthy"}`}><i />{!inference ? "Awaiting data" : alert ? "Review advised" : "Nominal"}</span></div>
               <div className="intelligence-summary"><div className={`intelligence-icon ${!inference ? "pending" : alert ? "warning" : "healthy"}`}><Icon name={!inference ? "clock" : alert ? "pulse" : "check"} size={20} /></div><div><strong>{!inference ? "Waiting for vehicle telemetry" : alert ? "Signal needs attention" : "Vehicle operating normally"}</strong><p>{inference?.reasoning_summary || "AI evaluation will appear when the selected vehicle sends data."}</p></div></div>
