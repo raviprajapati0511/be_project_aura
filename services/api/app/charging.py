@@ -1,10 +1,38 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 
 import gymnasium as gym
 import numpy as np
+import pandas as pd
 from gymnasium import spaces
+
+
+_ROOT_DIR = Path(__file__).resolve().parents[3]
+_KAGGLE_CHARGING_CSV = _ROOT_DIR / "services" / "api" / "data" / "charging-patterns" / "ev_charging_patterns.csv"
+
+
+def _load_kaggle_charging_episodes() -> list[tuple[float, float, float, float]]:
+    """Load real (soc_start, soc_target, arrival_hour_norm, capacity_kwh) from Kaggle sessions."""
+    if not _KAGGLE_CHARGING_CSV.exists():
+        return []
+    try:
+        df = pd.read_csv(_KAGGLE_CHARGING_CSV)
+        df["Charging Start Time"] = pd.to_datetime(df["Charging Start Time"], errors="coerce")
+        df = df.dropna(subset=["State of Charge (Start %)", "State of Charge (End %)", "Battery Capacity (kWh)", "Charging Start Time"])
+        episodes: list[tuple[float, float, float, float]] = []
+        for _, row in df.iterrows():
+            s0 = float(np.clip(float(row["State of Charge (Start %)"]) / 100.0, 0.15, 0.72))
+            s1_raw = float(row["State of Charge (End %)"]) / 100.0
+            delta = float(np.clip(max(0.06, s1_raw - s0), 0.06, 0.24))
+            target = float(min(0.95, s0 + delta))
+            hr = float(row["Charging Start Time"].hour) / 24.0
+            cap = float(np.clip(float(row["Battery Capacity (kWh)"]), 35.0, 120.0))
+            episodes.append((s0, target, hr, cap))
+        return episodes
+    except Exception:
+        return []
 
 
 def charging_context(soc: float, soh: float = 1.0, now: datetime | None = None) -> dict[str, float | str]:
@@ -78,6 +106,8 @@ class EVChargingEnv(gym.Env):
         self.observation_space = spaces.Box(low=0.0, high=1.0, shape=(6,), dtype=np.float32)
         self.action_space = spaces.Discrete(3)
         self.rng = np.random.default_rng(seed)
+        self.kaggle_episodes = _load_kaggle_charging_episodes()
+        self.capacity_kwh = 75.0
         self.state = np.zeros(6, dtype=np.float32)
         self.steps = 0
         self.cost = 0.0
@@ -94,12 +124,15 @@ class EVChargingEnv(gym.Env):
         self.peak = 0.0
         self.violations = 0
         self.degradation = 0.0
-        # Every generated trip is feasible within the modeled departure window.
-        # This lets the policy learn a meaningful cost/peak/completion tradeoff
-        # rather than reward it for deferring an impossible charging request.
-        soc = self.rng.uniform(0.25, 0.68)
-        target = min(0.95, soc + self.rng.uniform(0.08, 0.24))
-        hour = self.rng.uniform(0.0, 1.0)
+        if self.kaggle_episodes:
+            idx = int(self.rng.integers(0, len(self.kaggle_episodes)))
+            soc, target, hour, cap = self.kaggle_episodes[idx]
+            self.capacity_kwh = cap
+        else:
+            soc = self.rng.uniform(0.25, 0.68)
+            target = min(0.95, soc + self.rng.uniform(0.08, 0.24))
+            hour = self.rng.uniform(0.0, 1.0)
+            self.capacity_kwh = 75.0
         self.state = np.asarray([
             soc,
             *self._grid_context(hour),
@@ -120,7 +153,7 @@ class EVChargingEnv(gym.Env):
         soc, price_norm, grid_load, renewable, hour, target = self.state
         power = self.POWER_KW[int(action)]
         energy = power * 0.25
-        next_soc = min(1.0, soc + energy / 75.0)
+        next_soc = min(1.0, soc + energy / self.capacity_kwh)
         price = price_norm * 0.5
         cost = energy * price * (1.0 - 0.35 * renewable)
         peak = max(0.0, grid_load + power / 24.0 - 0.98)

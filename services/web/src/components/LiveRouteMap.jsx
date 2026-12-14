@@ -5,6 +5,7 @@ import "leaflet/dist/leaflet.css";
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN || "";
 const MAP_STYLE = import.meta.env.VITE_MAP_STYLE || "mapbox://styles/mapbox/dark-v11";
 
+const PUNE_CENTER = [18.545, 73.845];
 const numberFmt = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
 function fmt(value, suffix = "") {
@@ -46,10 +47,20 @@ function makeVehicleIcon(vehicleId, tone, isSelected) {
   });
 }
 
-export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, onSelectVehicle }) {
+function makeChargerIcon() {
+  return L.divIcon({
+    className: "aura-map-marker-wrap",
+    html: `<div class="aura-charger-pin" title="Pune EV Charging Station">⚡</div>`,
+    iconSize: [18, 18],
+    iconAnchor: [9, 9],
+  });
+}
+
+export function LiveRouteMap({ telemetry, path, fleetVehicles = [], puneStations = [], inference, onSelectVehicle }) {
   const hasMapboxToken = Boolean(MAPBOX_TOKEN && !MAPBOX_TOKEN.includes("YOUR_MAPBOX"));
   const [tileMode, setTileMode] = useState("street");
-  const [followMode, setFollowMode] = useState(true);
+  const [followMode, setFollowMode] = useState(false);
+  const [showChargers, setShowChargers] = useState(true);
   const [tilesLoaded, setTilesLoaded] = useState(0);
   const [tileError, setTileError] = useState(false);
 
@@ -59,6 +70,7 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
   const routeLineRef = useRef(null);
   const routeGlowRef = useRef(null);
   const fleetMarkersRef = useRef(new Map());
+  const chargerMarkersRef = useRef([]);
   const mapboxRef = useRef(null);
   const mapboxMarkerRef = useRef(null);
   const hasAutoFittedRef = useRef(false);
@@ -66,7 +78,7 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
   const validCoords = useMemo(
     () =>
       path
-        .filter((p) => Number.isFinite(Number(p.latitude)) && Number.isFinite(Number(p.longitude)))
+        .filter((p) => Number.isFinite(Number(p.latitude)) && Number.isFinite(Number(p.longitude)) && Number(p.latitude) < 25 && Number(p.longitude) > 65)
         .map((p) => [Number(p.latitude), Number(p.longitude)]),
     [path],
   );
@@ -74,7 +86,9 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
   const hasCurrentCoord =
     telemetry &&
     Number.isFinite(Number(telemetry.latitude)) &&
-    Number.isFinite(Number(telemetry.longitude));
+    Number.isFinite(Number(telemetry.longitude)) &&
+    Number(telemetry.latitude) < 25 &&
+    Number(telemetry.longitude) > 65;
 
   // Optional Mapbox GL path if user provides a real VITE_MAPBOX_TOKEN
   useEffect(() => {
@@ -87,12 +101,12 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
         mapboxgl.accessToken = MAPBOX_TOKEN;
         const center = hasCurrentCoord
           ? [Number(telemetry.longitude), Number(telemetry.latitude)]
-          : [-122.4194, 37.7749];
+          : [PUNE_CENTER[1], PUNE_CENTER[0]];
         map = new mapboxgl.Map({
           container: mapNodeRef.current,
           style: MAP_STYLE,
           center,
-          zoom: 13,
+          zoom: 12,
           attributionControl: false,
         });
         mapboxRef.current = map;
@@ -139,15 +153,15 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
     });
   }, [hasMapboxToken, validCoords]);
 
-  // Token-free Leaflet interactive street map (default when no Mapbox token is set)
+  // Token-free Leaflet interactive street map centered on Pune, India
   useEffect(() => {
     if (hasMapboxToken || !mapNodeRef.current || leafletMapRef.current) return undefined;
     const initial = hasCurrentCoord
       ? [Number(telemetry.latitude), Number(telemetry.longitude)]
-      : [37.7749, -122.4194];
+      : PUNE_CENTER;
     const map = L.map(mapNodeRef.current, {
       center: initial,
-      zoom: 13,
+      zoom: 12,
       zoomControl: true,
       attributionControl: true,
     });
@@ -167,6 +181,8 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
       ro.disconnect();
       fleetMarkersRef.current.forEach((m) => m.remove());
       fleetMarkersRef.current.clear();
+      chargerMarkersRef.current.forEach((m) => m.remove());
+      chargerMarkersRef.current = [];
       map.remove();
       leafletMapRef.current = null;
       tileLayerRef.current = null;
@@ -199,10 +215,7 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
     if (hasMapboxToken || !map) return;
     routeGlowRef.current?.setLatLngs(validCoords);
     routeLineRef.current?.setLatLngs(validCoords);
-    if (!hasAutoFittedRef.current && validCoords.length >= 2) {
-      hasAutoFittedRef.current = true;
-      map.fitBounds(L.latLngBounds(validCoords), { padding: [32, 32], maxZoom: 14 });
-    } else if (followMode && hasCurrentCoord) {
+    if (followMode && hasCurrentCoord) {
       map.panTo([Number(telemetry.latitude), Number(telemetry.longitude)], {
         animate: true,
         duration: 0.45,
@@ -210,13 +223,32 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
     }
   }, [hasMapboxToken, validCoords, followMode, hasCurrentCoord, telemetry?.latitude, telemetry?.longitude]);
 
+  // Plot Kaggle Pune EV charging stations
+  useEffect(() => {
+    const map = leafletMapRef.current;
+    if (hasMapboxToken || !map) return;
+    chargerMarkersRef.current.forEach((m) => m.remove());
+    chargerMarkersRef.current = [];
+    if (!showChargers || !puneStations.length) return;
+    const icon = makeChargerIcon();
+    for (const s of puneStations) {
+      const marker = L.marker([Number(s.latitude), Number(s.longitude)], { icon, zIndexOffset: 20 }).addTo(map);
+      marker.bindTooltip(`<strong>⚡ ${s.name}</strong><br/>${s.address}<br/>${s.charger_kw} kW · ${s.source}`, {
+        direction: "top",
+        offset: [0, -8],
+      });
+      chargerMarkersRef.current.push(marker);
+    }
+  }, [hasMapboxToken, puneStations, showChargers]);
+
+  // Plot all 5 vehicles independently across Pune corridors
   useEffect(() => {
     const map = leafletMapRef.current;
     if (hasMapboxToken || !map) return;
 
     const vehiclesToPlot = new Map();
     for (const v of fleetVehicles) {
-      if (Number.isFinite(Number(v.latitude)) && Number.isFinite(Number(v.longitude))) {
+      if (Number.isFinite(Number(v.latitude)) && Number.isFinite(Number(v.longitude)) && Number(v.latitude) < 25) {
         vehiclesToPlot.set(v.vehicle_id, v);
       }
     }
@@ -235,8 +267,10 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
       }
     }
 
+    const allPts = [];
     for (const [id, v] of vehiclesToPlot.entries()) {
       const pos = [Number(v.latitude), Number(v.longitude)];
+      allPts.push(pos);
       const isSelected = id === telemetry?.vehicle_id;
       const tone = statusTone(v, isSelected, inference);
       const icon = makeVehicleIcon(id, tone, isSelected);
@@ -258,20 +292,29 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
         marker.setTooltipContent(tooltipHtml);
       }
     }
+
+    // Fit full Pune fleet view once on first load so all 5 separate cars are visible immediately
+    if (!hasAutoFittedRef.current && allPts.length >= 2) {
+      hasAutoFittedRef.current = true;
+      map.fitBounds(L.latLngBounds(allPts), { padding: [36, 36], maxZoom: 13 });
+    }
   }, [hasMapboxToken, fleetVehicles, telemetry, hasCurrentCoord, inference, onSelectVehicle]);
 
   const fitFleetBounds = () => {
     const map = leafletMapRef.current;
     if (!map) return;
-    const pts = [...validCoords];
+    const pts = [];
     for (const v of fleetVehicles) {
-      if (Number.isFinite(Number(v.latitude)) && Number.isFinite(Number(v.longitude))) {
+      if (Number.isFinite(Number(v.latitude)) && Number.isFinite(Number(v.longitude)) && Number(v.latitude) < 25) {
         pts.push([Number(v.latitude), Number(v.longitude)]);
       }
     }
     if (pts.length >= 2) {
       setFollowMode(false);
-      map.fitBounds(L.latLngBounds(pts), { padding: [36, 36], maxZoom: 14 });
+      map.fitBounds(L.latLngBounds(pts), { padding: [36, 36], maxZoom: 13 });
+    } else if (validCoords.length >= 2) {
+      setFollowMode(false);
+      map.fitBounds(L.latLngBounds(validCoords), { padding: [36, 36], maxZoom: 14 });
     }
   };
 
@@ -279,8 +322,8 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
     <section className="panel map-panel">
       <div className="panel-heading map-heading">
         <div>
-          <div className="eyebrow">LIVE GPS &amp; FLEET ROUTE</div>
-          <h2>Route overview</h2>
+          <div className="eyebrow">PUNE FLEET GPS · KAGGLE CHARGING INFRASTRUCTURE</div>
+          <h2>Pune live fleet map</h2>
         </div>
         <div className="map-controls">
           {!hasMapboxToken && (
@@ -293,7 +336,14 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
                 {followMode ? "Following" : "Follow"}
               </button>
               <button type="button" className="utility-button map-btn" onClick={fitFleetBounds}>
-                Fit Fleet
+                Fit Pune Fleet
+              </button>
+              <button
+                type="button"
+                className={`utility-button map-btn ${showChargers ? "primary" : ""}`}
+                onClick={() => setShowChargers((c) => !c)}
+              >
+                ⚡ Chargers ({puneStations.length})
               </button>
               <button
                 type="button"
@@ -306,7 +356,7 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
           )}
           <span className="map-live">
             <i />
-            {hasMapboxToken ? "Mapbox Live" : tileError && tilesLoaded === 0 ? "Tiles Retrying" : "OSM Live"}
+            {hasMapboxToken ? "Mapbox Live" : tileError && tilesLoaded === 0 ? "Tiles Retrying" : "Pune OSM Live"}
           </span>
         </div>
       </div>
@@ -315,8 +365,8 @@ export function LiveRouteMap({ telemetry, path, fleetVehicles = [], inference, o
         <div ref={mapNodeRef} className="mapbox-canvas" />
         <div className="map-coordinate">
           {hasCurrentCoord
-            ? `${Number(telemetry.latitude).toFixed(4)}, ${Number(telemetry.longitude).toFixed(4)} · ${validCoords.length} pts`
-            : "Awaiting GPS signal"}
+            ? `${Number(telemetry.latitude).toFixed(4)}°N, ${Number(telemetry.longitude).toFixed(4)}°E · ${validCoords.length} pts`
+            : "Pune, IN · Awaiting GPS"}
         </div>
       </div>
 

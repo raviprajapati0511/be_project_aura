@@ -86,6 +86,7 @@ function App() {
   const [lastSeen, setLastSeen] = useState(null);
   const [fleetSummary, setFleetSummary] = useState(null);
   const [researchReport, setResearchReport] = useState(null);
+  const [puneStations, setPuneStations] = useState([]);
   const [securitySummary, setSecuritySummary] = useState(null);
   const [chargingForecast, setChargingForecast] = useState(null);
   const [chargingForecastState, setChargingForecastState] = useState("idle");
@@ -125,6 +126,10 @@ function App() {
     fetch(`${API_URL}/research/evaluation`)
       .then((response) => response.ok ? response.json() : null)
       .then((data) => active && data && setResearchReport(data))
+      .catch(() => {});
+    fetch(`${API_URL}/charging/stations/pune`)
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => active && data?.stations && setPuneStations(data.stations))
       .catch(() => {});
     return () => { active = false; };
   }, []);
@@ -327,6 +332,7 @@ function App() {
                 telemetry={latest}
                 path={path}
                 fleetVehicles={fleetSummary?.vehicles || []}
+                puneStations={puneStations}
                 inference={inference}
                 onSelectVehicle={(vehicle) => {
                   if (!vehicle?.vehicle_id) return;
@@ -354,6 +360,13 @@ function App() {
             <section className="panel charging-panel"><div className="panel-heading"><div><div className="eyebrow">REINFORCEMENT LEARNING</div><h2>Smart charging plan</h2></div><span className={`health-pill ${inference?.charging?.controller?.startsWith("DQN") ? "healthy" : "pending"}`}><i />{inference?.charging?.controller || "Waiting for policy"}</span></div>
               <div className="charge-action"><span className="action-label">POLICY RECOMMENDATION</span><strong>{inference?.charging?.recommended_action || "Awaiting telemetry"}</strong><p>Target charge {fmt(Number(inference?.charging?.target_soc) * 100, "%")} · Charge power {fmt(inference?.charging?.power_kw, " kW")}</p></div>
               <div className="charge-context"><div><span>DEMO TARIFF</span><strong>{fmt(inference?.charging?.price, " USD/kWh")}</strong></div><div><span>GRID LOAD</span><strong>{fmt(Number(inference?.charging?.grid_load) * 100, "%")}</strong></div><div><span>RENEWABLE SHARE</span><strong>{fmt(Number(inference?.charging?.renewable) * 100, "%")}</strong></div></div>
+              {inference?.charging?.nearest_station && (
+                <div className="nearest-station-box">
+                  <span>NEAREST KAGGLE PUNE CHARGER</span>
+                  <strong>⚡ {inference.charging.nearest_station.name}</strong>
+                  <small>{inference.charging.nearest_station.distance_km} km away · {inference.charging.nearest_station.charger_kw} kW · {inference.charging.nearest_station.address}</small>
+                </div>
+              )}
               <div className="charge-forecast-control"><button className="utility-button" onClick={forecastSession} disabled={chargingForecastState === "loading"}>{chargingForecastState === "loading" ? "Estimating…" : "Forecast session from Kaggle data"}</button>{chargingForecast && <span>Estimated {fmt(chargingForecast.estimated_energy_kwh, " kWh")} · {fmt(chargingForecast.estimated_duration_hours, " h")}</span>}{chargingForecastState !== "idle" && chargingForecastState !== "ready" && chargingForecastState !== "loading" && <span>{chargingForecastState}</span>}</div>
               {chargingForecast && <div className="module-note">Illustrative estimate only: this dataset has weak chronological holdout accuracy.</div>}
               {inference?.charging?.safety_restricted && <div className="module-note shield-alert">Policy proposed <strong>{inference.charging.proposed_action}</strong>; safety shield enforced <strong>{inference.charging.recommended_action}</strong> ({(inference.charging.restriction_reason || "safety_constraint").replaceAll("_", " ")}).</div>}

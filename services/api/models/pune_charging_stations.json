@@ -1,0 +1,338 @@
+[
+  {
+    "name": "Synergy Solutions AC Charging Station 2",
+    "address": "Synergy Solutions, Shop No 9 , Modak Prasad, 410, Narayan Peth,Pune",
+    "latitude": 18.538,
+    "longitude": 73.8485,
+    "charger_kw": 22.0,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Synergy Solutions AC Charging Station 1",
+    "address": "office 9. Modak Prasad ,Oppo Rastrabhasha Bhavan",
+    "latitude": 18.5145,
+    "longitude": 73.8489,
+    "charger_kw": 22.0,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Inspacco Circle Station",
+    "address": "Shreenath Society, Veerbhadra Nagar, Baner, Pune, Maharashtra 411045",
+    "latitude": 18.5619,
+    "longitude": 73.7718,
+    "charger_kw": 22.0,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "AMC AC Charging Station",
+    "address": "Phase 1, Hinjewadi Rajiv Gandhi Infotech Park, Hinjawadi, Pimpri-Chinchwad, Maharashtra 411057",
+    "latitude": 18.5808,
+    "longitude": 73.7399,
+    "charger_kw": 22.0,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Unnati Social Foundation",
+    "address": "Unnati Social Foundation Jarvari Society, Opposite PK International School, Pimple Saudagar, Pune",
+    "latitude": 18.5948,
+    "longitude": 73.7975,
+    "charger_kw": 22.0,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "ChargePit eMobility Charging Station",
+    "address": "Pune, Maharashtra",
+    "latitude": 18.5996,
+    "longitude": 73.7809,
+    "charger_kw": 22.0,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Phoenix Market City",
+    "address": "S No 207, Viman Nagar Road, Phoenix Road, Viman Nagar, Pune, Maharashtra",
+    "latitude": 18.561919,
+    "longitude": 73.916681,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Bliss Bakery & Cafe",
+    "address": "Narayan Tower, near, Narayan Annaji Shinde Rd, Salunkhe Vihar Society, Kondhwa, Pune, Maharashtra ",
+    "latitude": 18.478838,
+    "longitude": 73.901386,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Kalinga Veg Gourmet Kitchen",
+    "address": "1st - 3rd Floor, House of Nosh, CTS 1365, Gulawani Maharaj Road, Swaroop Society, Vakil Nagar, Erandwane, Pune, Maharashtra ",
+    "latitude": 18.50501,
+    "longitude": 73.831624,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "CopaCabana",
+    "address": "Near, Aundh-Wakad Road, Jagtap Dairy Rd, Vishal Nagar, Pune, Maharashtra 411027",
+    "latitude": 18.588768,
+    "longitude": 73.782523,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "TamTree",
+    "address": "Shop No.5, Pragati Bhavan, Behind Natural Ice Cream shop, Ghole Rd, near Bal Gandharva Chowk, Shivajinagar, Pune, Maharashtra ",
+    "latitude": 18.523157,
+    "longitude": 73.847693,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "KB's Woodlands",
+    "address": "B J Road Railway Station, Sadhu Vaswani Rd, near Pune, Maharashtra,Sadhu Vaswani Chowk",
+    "latitude": 18.525182,
+    "longitude": 73.875861,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Cafe Kathaa",
+    "address": "Unnamed Road, Fergusson college campus Rd, Shivajinagar, Pune, Maharashtra 411004",
+    "latitude": 18.520778,
+    "longitude": 73.840535,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Subway Aundh",
+    "address": "1 Samar Paradise, DP Rd, Aundh, Pune, Maharashtra 411007",
+    "latitude": 18.560482,
+    "longitude": 73.805041,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Lumber Jack",
+    "address": "TechKaTech Innovation Hub, Karve road, Opp to Vandevi Temple, above Hotel Marathi Bana, Mavale Basti, Hingne Budrukh, Karve Nagar, Pune, Maharashtra ,Karve Nagar",
+    "latitude": 18.493115,
+    "longitude": 73.815487,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "AtherSpace Pune",
+    "address": "805, Bhandarkar Rd, Below Kung Apartments, Deccan Gymkhana, Pune, Maharashtra ",
+    "latitude": 18.518673,
+    "longitude": 73.830297,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "WeFix Automobile",
+    "address": "Plot no.27(Residential, PCNTDA, Sector 10, Shriram Colony, Bhosari, Pune, Maharashtra ,Bhosari",
+    "latitude": 18.648377,
+    "longitude": 73.829866,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Abhay Graphics II",
+    "address": "D-II, Plot no 32, Unit B - Near Kia Showroom, In front of HDFC Colony, Chinchwad",
+    "latitude": 18.653243,
+    "longitude": 73.803401,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Inox Bund Garden Road",
+    "address": "Plot No.D, Bund Garden Rd, Pune, Maharashtra",
+    "latitude": 18.526751,
+    "longitude": 73.877938,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Barista",
+    "address": "Shop 1-6,82/2/2a, Sahkarnagar, Parvati, Pune, Maharashtra ",
+    "latitude": 18.484596,
+    "longitude": 73.849682,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Cafe Peter",
+    "address": "Waman Ganesh Heights, Pashan Rd, Bavdhan, Pune, Maharashtra",
+    "latitude": 18.510511,
+    "longitude": 73.781902,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "The Coffee Stories",
+    "address": "2, Meher classic, shop no:2, opp N.K.Ashiyana society, Marketyard, pune, near unity bakers, Pune, Maharashtra ",
+    "latitude": 18.487923,
+    "longitude": 73.872763,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "IOCL - COCO WRD, Agarkar Nagar",
+    "address": "Agarkar Nagar, Pune, Maharashtra 411001",
+    "latitude": 18.526968,
+    "longitude": 73.865512,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Ace Kudale Cycles, Manjri  Bk",
+    "address": "Manjri Bk, Pune, Maharashtra 412307",
+    "latitude": 18.495772,
+    "longitude": 73.978936,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Four Points By Sheraton Hotel, Nagar Road",
+    "address": "5th Milestone, Nagar Road, Pune - 411014",
+    "latitude": 18.562826,
+    "longitude": 73.922392,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Mahati Industries limited, Shankar Sheth Road",
+    "address": "32/33, Shankar Sheth Road, B/H S T Workshop, Shankar Sheth Road, Pune, Maharashtra-411037",
+    "latitude": 18.499558,
+    "longitude": 73.868564,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "IOCL - Trishul Service Station, Pimpri-Chinchwad",
+    "address": "T-163, MIDC Bhosari, Pune, MIDC, Bhosari, Pimpri-Chinchwad, Piune-411026",
+    "latitude": 18.620957,
+    "longitude": 73.829984,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Morya Transport Terminus, MIDC Bhosari",
+    "address": "Plot no BGP 109 Village MIDC Bhosari Taluka Haveli Pune 411026",
+    "latitude": 18.621396,
+    "longitude": 73.838437,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Hemank Auto Parts",
+    "address": "B-5 Electronic Estate,MIDC,Bhosari,Pune",
+    "latitude": 18.621902,
+    "longitude": 73.82497,
+    "charger_kw": 22.0,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Rudra Motors, Wagholi",
+    "address": "Gat No.1343/A, Near Ubale Nagar Bus Stop, Wagholi-412207",
+    "latitude": 18.57391,
+    "longitude": 73.9589,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Bafna, Tathawade",
+    "address": "Gate No. 129/2B/1, Mumbai Bangalore Express Highway,Ashok Nagar, Tathawade, Pune-411033",
+    "latitude": 18.62343,
+    "longitude": 73.74568,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Croma Pune, Aundh",
+    "address": "Survey No.127/2B/1A Nanasaheb Gaikwad Information Technology Park ITI Road, Near, Sarjaa Rd, Aundh, Pune,411007",
+    "latitude": 18.55368,
+    "longitude": 73.80696,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Sai Baba, Theregaon",
+    "address": "5/4, Nakhate Nagar,Kalewadi Main Road,Theregaon,Pune-411033",
+    "latitude": 18.611143,
+    "longitude": 73.783103,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Amanora Mall Big Bazar Parking, Hadapsar",
+    "address": "Crescent Rd, Amanora Park Town, Hadapsar, Pune, Maharashtra 411028",
+    "latitude": 18.51874,
+    "longitude": 73.936184,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Amnora Sport Arena, Hadapsar",
+    "address": "Amanora Township , Hadpasar , Pune 411028",
+    "latitude": 18.515666,
+    "longitude": 73.946072,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Panchjanya Motors, Bhosari",
+    "address": "Wakad - Bhosari BRTS Road, Century Enka Colony, Bhosari, Pimpri-Chinchwad,Maharashtra 411039",
+    "latitude": 18.61547,
+    "longitude": 73.84618,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Panchjanya Motors, Chinchwad",
+    "address": "No 49, Block D2, MIDC Ador Power Station, Chinchwad, Ram Nagar, Chinchwad, Pune,Maharashtra 411039",
+    "latitude": 18.648576,
+    "longitude": 73.798872,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "AH Group, Hinjewadi Phase I",
+    "address": "Aditya Infotech Park ,SBI Bank ,Phase I , Hinjewadi Pune 411057",
+    "latitude": 18.589877,
+    "longitude": 73.738366,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Datson Electronics, Gorhe",
+    "address": "M/s. Datson Electronics pvt ltd Gat.No.30. Sinhagad Road , Gorhe Budruk .Tal- Haveli Next To Savali Resort , Off Sinhagad Road . Village Gorhe . Pune - 411025",
+    "latitude": 18.423343,
+    "longitude": 73.754875,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Amanora Park Town",
+    "address": "Amanora Park Town, Amanora, Magarpatta nRd, Hadapsar, Pune, Maharashtra, 411028",
+    "latitude": 18.518484,
+    "longitude": 73.941377,
+    "charger_kw": 22.0,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Tata Power",
+    "address": "Balajee Auto, Aundh, Phase 2, Siddarth Nagar Society, Aundh, Pune, Maharashtra 411007",
+    "latitude": 18.567199,
+    "longitude": 73.812297,
+    "charger_kw": 7.2,
+    "source": "Kaggle Indian EV Stations"
+  },
+  {
+    "name": "Shashtri Nagar",
+    "address": "Pune, Maharashtra",
+    "latitude": 18.503926,
+    "longitude": 73.803734,
+    "charger_kw": 7.2,
+    "source": "Kaggle OpenChargeMap India"
+  }
+]

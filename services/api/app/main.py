@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import math
 import os
 from typing import Any
 import urllib.error
@@ -26,6 +27,34 @@ app.add_middleware(
 
 models = AuraModels()
 INGEST_BASE_URL = (os.environ.get("INGEST_URL") or "http://localhost:4000").rstrip("/")
+
+
+def _load_pune_stations() -> list[dict[str, Any]]:
+    path = MODEL_DIR / "pune_charging_stations.json"
+    if not path.exists():
+        return []
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+PUNE_STATIONS = _load_pune_stations()
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def _nearest_pune_station(lat: Any, lon: Any) -> dict[str, Any] | None:
+    if not PUNE_STATIONS or lat is None or lon is None:
+        return None
+    vlat, vlon = float(lat), float(lon)
+    best = min(PUNE_STATIONS, key=lambda s: _haversine_km(vlat, vlon, float(s["latitude"]), float(s["longitude"])))
+    dist = _haversine_km(vlat, vlon, float(best["latitude"]), float(best["longitude"]))
+    return {**best, "distance_km": round(dist, 2)}
 
 
 def encode_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -121,7 +150,7 @@ def inference(
         "failure_probability": result.failure_probability,
         "remaining_useful_life": result.remaining_useful_life,
         "model_status": result.model_status,
-        "charging": result.charging,
+        "charging": {**result.charging, "nearest_station": _nearest_pune_station(latest.get("latitude"), latest.get("longitude"))},
         "inference_latency_ms": result.inference_latency_ms,
         "advisory_action": result.advisory_action,
         "reasoning_status": result.reasoning_status,
@@ -168,6 +197,16 @@ def research_evaluation():
     if not path.exists():
         raise HTTPException(status_code=404, detail="model evaluation report not found; run the model training script")
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+@app.get("/charging/stations/pune")
+def pune_charging_stations():
+    return {
+        "city": "Pune, Maharashtra, India",
+        "dataset": "Kaggle Indian EV Charging Stations + OpenChargeMap India",
+        "count": len(PUNE_STATIONS),
+        "stations": PUNE_STATIONS,
+    }
 
 
 @app.get("/charging/forecast")
@@ -322,8 +361,8 @@ def simulation_inject(payload: dict[str, Any] = Body(...)):
         "cell_temp_max": 29.5,
         "speed_kmh": speed_kmh,
         "odometer_km": float(latest.get("odometer_km") or 14254.0) + 0.02,
-        "latitude": float(latest.get("latitude") or 37.7749),
-        "longitude": float(latest.get("longitude") or -122.4194),
+        "latitude": float(latest.get("latitude") or 18.5619),
+        "longitude": float(latest.get("longitude") or 73.8768),
         "battery_soh": 0.94,
         "motor_temp": 58.0,
         "motor_vibration": 0.35,
@@ -383,7 +422,7 @@ def simulation_inject(payload: dict[str, Any] = Body(...)):
             "reasoning_summary": result.reasoning_summary,
             "reasoning": result.reasoning,
             "advisory_action": result.advisory_action,
-            "charging": result.charging,
+            "charging": {**result.charging, "nearest_station": _nearest_pune_station(latest.get("latitude"), latest.get("longitude"))},
             "signals": result.signals,
             "explanations": result.explanations,
             "soc_ci_90": result.soc_ci_90,

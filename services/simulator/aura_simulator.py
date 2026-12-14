@@ -98,12 +98,12 @@ class EVSimulator:
         self.cell_temp = 24.0  # C
         self.speed = 0.0
         self.t = 0
-        # Loop route around a town square (roughly ~10 km loop).
+        # Pune East corridor loop (AIT Dighi Hills -> Viman Nagar -> Koregaon Park -> Shivajinagar)
         self.route = [
-            (37.7749, -122.4194),
-            (37.7849, -122.4194),
-            (37.7849, -122.4094),
-            (37.7749, -122.4094),
+            (18.6069, 73.8752),
+            (18.5619, 73.9167),
+            (18.5362, 73.8940),
+            (18.5232, 73.8477),
         ]
         self.seg = 0
         self.seg_progress = 0.0
@@ -229,6 +229,82 @@ def send(payload: Telemetry) -> bool:
         return False
 
 
+PUNE_FLEET_ROUTES: dict[str, list[tuple[float, float]]] = {
+    # East / Campus corridor: AIT Dighi -> Vishrantwadi -> Phoenix Viman Nagar -> Koregaon Park -> Pune Station
+    "EV-AURA-001": [
+        (18.6069, 73.8752),
+        (18.5745, 73.8780),
+        (18.5619, 73.9167),
+        (18.5362, 73.8940),
+        (18.5252, 73.8759),
+    ],
+    # West IT corridor: Hinjewadi Phase 1 -> Wakad -> Baner -> Aundh -> SPPU University Circle
+    "EV-AURA-002": [
+        (18.5808, 73.7399),
+        (18.5888, 73.7825),
+        (18.5619, 73.7718),
+        (18.5605, 73.8050),
+        (18.5529, 73.8245),
+    ],
+    # Central Pune corridor: Shivajinagar -> FC Road -> Narayan Peth -> Erandwane -> Karve Nagar
+    "EV-AURA-003": [
+        (18.5232, 73.8477),
+        (18.5208, 73.8405),
+        (18.5145, 73.8489),
+        (18.5050, 73.8316),
+        (18.4931, 73.8155),
+    ],
+    # South-East corridor: Hadapsar Magarpatta -> Fatima Nagar -> Kondhwa -> Katraj -> Swargate
+    "EV-AURA-004": [
+        (18.5140, 73.9270),
+        (18.5045, 73.9020),
+        (18.4788, 73.9014),
+        (18.4575, 73.8678),
+        (18.5018, 73.8636),
+    ],
+    # PCMC / North Pune corridor: Nigdi -> Pimpri -> Pimple Saudagar -> Bhosari MIDC -> Moshi
+    "EV-AURA-005": [
+        (18.6512, 73.7685),
+        (18.6279, 73.8009),
+        (18.5948, 73.7975),
+        (18.6298, 73.8479),
+        (18.6695, 73.8492),
+    ],
+}
+
+
+class CorridorWalker:
+    """Advances a vehicle independently along its own Pune waypoint corridor."""
+
+    def __init__(self, waypoints: list[tuple[float, float]]):
+        # Ping-pong path so the vehicle smoothly reverses along its corridor without jumping
+        self.points = waypoints + list(reversed(waypoints[1:-1]))
+        self.seg = 0
+        self.progress = 0.0
+        self.odometer = 14253.7
+
+    def step(self, speed_kmh: float, dt_seconds: float = 15.0) -> tuple[float, float, float]:
+        dist_km = max(0.05, abs(speed_kmh) * (dt_seconds / 3600.0))
+        remaining = dist_km
+        for _ in range(8):
+            a = self.points[self.seg]
+            b = self.points[(self.seg + 1) % len(self.points)]
+            seg_len = haversine_km(a[0], a[1], b[0], b[1]) or 0.05
+            headroom = (1.0 - self.progress) * seg_len
+            if remaining <= headroom:
+                self.progress += remaining / seg_len
+                lat = a[0] + (b[0] - a[0]) * self.progress
+                lon = a[1] + (b[1] - a[1]) * self.progress
+                self.odometer += dist_km
+                return lat, lon, self.odometer
+            remaining -= headroom
+            self.progress = 0.0
+            self.seg = (self.seg + 1) % len(self.points)
+        lat, lon = self.points[self.seg]
+        self.odometer += dist_km
+        return lat, lon, self.odometer
+
+
 def replay_kaggle_dataset():
     """Replay the source dataset through the same validated production ingest API."""
     root = Path(__file__).resolve().parents[2]
@@ -238,26 +314,28 @@ def replay_kaggle_dataset():
     with zipfile.ZipFile(archive_path) as archive:
         with archive.open("EV_Predictive_Maintenance_Dataset_15min.csv") as source:
             frame = pd.read_csv(source)
-    print(f"[sim] replaying {len(frame):,} Kaggle records across 5 demo vehicles")
+    print(f"[sim] replaying {len(frame):,} Kaggle records across 5 independent Pune corridors")
     fleet = [f"EV-AURA-{n:03d}" for n in range(1, 6)]
-    base_lat, base_lon = 37.7749, -122.4194
+    walkers = {vid: CorridorWalker(PUNE_FLEET_ROUTES[vid]) for vid in fleet}
     index = 0
     while True:
         for _, record in frame.iterrows():
             vehicle_index = index % len(fleet)
-            angle = (index * 0.013 + vehicle_index * 1.2) % (2 * math.pi)
+            vid = fleet[vehicle_index]
+            speed = float(record["Driving_Speed"])
+            lat, lon, odo = walkers[vid].step(speed, dt_seconds=12.0)
             soc = float(record["SoC"])
             payload = Telemetry(
                 time=datetime.now(timezone.utc).isoformat(),
-                vehicle_id=fleet[vehicle_index],
+                vehicle_id=vid,
                 pack_voltage=float(record["Battery_Voltage"]),
                 pack_current=float(record["Battery_Current"]),
                 soc_reported=round(soc * 100.0, 2),
                 cell_temp_max=float(record["Battery_Temperature"]),
-                speed_kmh=float(record["Driving_Speed"]),
-                odometer_km=14253.7 + index * 0.01,
-                latitude=base_lat + 0.035 * math.sin(angle),
-                longitude=base_lon + 0.05 * math.cos(angle),
+                speed_kmh=speed,
+                odometer_km=round(odo, 3),
+                latitude=round(lat, 6),
+                longitude=round(lon, 6),
                 battery_soh=float(record["SoH"]),
                 motor_temp=float(record["Motor_Temperature"]),
                 motor_vibration=float(record["Motor_Vibration"]),

@@ -1,10 +1,11 @@
-"""Download the public task-specific Kaggle datasets used by AURA training."""
+"""Download the public task-specific Kaggle datasets used by AURA training and Pune routing."""
 
 from __future__ import annotations
 
 import shutil
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 
 
@@ -31,11 +32,29 @@ def download(dataset: str, filename: str, destination: Path) -> None:
         raise RuntimeError(f"Kaggle download did not produce {target}")
 
 
+def download_zip(dataset: str, out_zip: Path) -> None:
+    out_zip.parent.mkdir(parents=True, exist_ok=True)
+    if out_zip.exists() and out_zip.stat().st_size > 0:
+        print(f"[data] already present: {out_zip.relative_to(ROOT)}")
+        return
+    url = f"https://www.kaggle.com/api/v1/datasets/download/{dataset}"
+    print(f"[data] downloading {url}")
+    urllib.request.urlretrieve(url, out_zip)
+
+
 def main() -> None:
     download(
         "valakhorasani/electric-vehicle-charging-patterns",
         "ev_charging_patterns.csv",
         DATA / "charging-patterns",
+    )
+    download_zip(
+        "saketpradhan/electric-vehicle-charging-stations-in-india",
+        DATA / "india-charging" / "india_stations.zip",
+    )
+    download_zip(
+        "deepeshkansotia/ev-charging-stations-in-india-openchargemap",
+        DATA / "india-charging" / "openchargemap_india.zip",
     )
     can = DATA / "car-hacking"
     for filename in (

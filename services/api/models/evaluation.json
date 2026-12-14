@@ -94,20 +94,20 @@
     "anomaly_evaluation_note": "Kaggle EVIoT Failure_Probability has near-zero feature correlation; Table V co-simulation evaluates true cross-domain separation.",
     "smart_charging_dqn": {
       "episodes": 100,
-      "dqn_mean_cost": 2.1268,
-      "raw_dqn_mean_cost": 2.0489,
-      "raw_dqn_target_completion_rate": 0.89,
-      "raw_dqn_mean_degradation": 0.0972,
-      "rule_baseline_mean_cost": 1.6508,
-      "dqn_mean_peak_load": 0.7973,
-      "rule_baseline_mean_peak_load": 0.6723,
+      "dqn_mean_cost": 2.2856,
+      "raw_dqn_mean_cost": 2.2805,
+      "raw_dqn_target_completion_rate": 0.7,
+      "raw_dqn_mean_degradation": 0.0885,
+      "rule_baseline_mean_cost": 1.7137,
+      "dqn_mean_peak_load": 0.8221,
+      "rule_baseline_mean_peak_load": 0.7165,
       "dqn_mean_constraint_violations": 0.0,
       "rule_baseline_mean_constraint_violations": 0.0,
-      "dqn_mean_degradation": 0.0977,
-      "rule_baseline_mean_degradation": 0.0354,
-      "dqn_target_completion_rate": 0.92,
+      "dqn_mean_degradation": 0.0892,
+      "rule_baseline_mean_degradation": 0.0324,
+      "dqn_target_completion_rate": 0.72,
       "rule_baseline_target_completion_rate": 0.35,
-      "training_seconds": 62.557,
+      "training_seconds": 103.002,
       "environment_note": "Degradation-aware reward shaping + target/peak safety shield in 15-min synthetic EVChargingEnv."
     },
     "charging_session_forecaster": {
@@ -416,6 +416,18 @@
         "fuzzy",
         "RPM spoofing",
         "gear spoofing"
+      ]
+    },
+    "india_charging_stations": {
+      "name": "EV Charging Stations in India (Pune subset)",
+      "kaggle": [
+        "saketpradhan/electric-vehicle-charging-stations-in-india",
+        "deepeshkansotia/ev-charging-stations-in-india-openchargemap"
+      ],
+      "pune_stations": 42,
+      "tasks": [
+        "Pune geo-routing",
+        "nearest charger matching"
       ]
     }
   },
