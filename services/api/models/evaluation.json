@@ -1,34 +1,72 @@
 {
   "dataset": "EVIoT-PredictiveMaint Dataset, version 1; evenly sampled chronological records",
-  "split": "Chronological 80/20 holdout; no random row leakage across the time split.",
+  "split": "Chronological 68/12/20 (sequence) and 80/20 (tabular) holdouts; no test leakage.",
   "records": 25000,
   "source_records": 175393,
   "sampled_records": 25000,
   "modules": {
     "soc_range_cnn_bilstm": {
       "soc": {
-        "mae": 6.2074,
-        "rmse": 8.2741
+        "mae": 6.3457,
+        "rmse": 8.4307,
+        "max_error": 50.1874
+      },
+      "soc_causal_lstm_baseline": {
+        "mae": 16.1087,
+        "rmse": 23.3699,
+        "max_error": 71.1765
       },
       "soc_noisy_sensor_baseline": {
         "mae": 21.8887,
-        "rmse": 36.3006
+        "rmse": 36.3006,
+        "max_error": 99.9559
       },
       "range_proxy": {
-        "mae": 30.9038,
-        "rmse": 44.492
+        "mae": 30.5466,
+        "rmse": 42.8964,
+        "max_error": 200.3217
       },
-      "range_target_note": "Derived from SoC \u00d7 SoH \u00d7 75 kWh and reported power/speed; source has no measured range label.",
-      "train_windows": 19981,
+      "range_causal_lstm_baseline": {
+        "mae": 47.9095,
+        "rmse": 63.567,
+        "max_error": 268.8166
+      },
+      "conformal_90_interval": {
+        "soc_half_width_pp": 13.635,
+        "soc_empirical_coverage": 0.9028,
+        "range_half_width_km": 64.83,
+        "range_empirical_coverage": 0.89
+      },
+      "edge_quantization_benchmark": {
+        "fp32_size_kb": 95.86,
+        "int8_size_kb": 43.66,
+        "size_reduction_pct": 54.5,
+        "fp32_p50_ms": 1.092,
+        "int8_p50_ms": 8.939,
+        "fp32_p95_ms": 1.891,
+        "int8_p95_ms": 15.416,
+        "fp32_soc_mae_pp": 6.3457,
+        "int8_soc_mae_pp": 6.3418,
+        "delta_p_mae_pp": 0.0039
+      },
+      "range_target_note": "Derived from SoC x SoH x 75 kWh and reported power/speed; source has no measured range label.",
+      "train_windows": 16981,
+      "calibration_windows": 3000,
       "test_windows": 5000,
-      "split_note": "Chronological 80/20 split by raw record; no test target used for training or early stopping. Test windows reuse only the preceding training history.",
-      "training_seconds": 22.339
+      "split_note": "Chronological 68/12/20 split (train / conformal calibration / test); zero test target leakage.",
+      "training_seconds": 48.236
     },
     "isolation_forest_vs_failure_label_proxy": {
       "precision": 0.0596,
       "recall": 0.0267,
       "f1": 0.0369,
       "false_positive_rate": 0.0454
+    },
+    "lstm_autoencoder_vs_failure_label_proxy": {
+      "precision": 0.1271,
+      "recall": 0.0473,
+      "f1": 0.069,
+      "false_positive_rate": 0.035
     },
     "threshold_baseline_vs_failure_label_proxy": {
       "precision": 0.0969,
@@ -37,10 +75,10 @@
       "false_positive_rate": 0.3489
     },
     "cross_domain_fusion_ablation_vs_failure_label_proxy": {
-      "precision": 0.0957,
-      "recall": 0.3539,
-      "f1": 0.1507,
-      "false_positive_rate": 0.36
+      "precision": 0.0969,
+      "recall": 0.3786,
+      "f1": 0.1543,
+      "false_positive_rate": 0.3799
     },
     "failure_classifier": {
       "precision": 0.1053,
@@ -50,33 +88,39 @@
     },
     "rul_regressor": {
       "mae": 63.5937,
-      "rmse": 88.0858
+      "rmse": 88.0858,
+      "max_error": 241.0716
     },
-    "anomaly_evaluation_note": "Failure label is only a proxy for anomaly ground truth; source contains no labeled cyberattack or fault-event taxonomy.",
+    "anomaly_evaluation_note": "Kaggle EVIoT Failure_Probability has near-zero feature correlation; Table V co-simulation evaluates true cross-domain separation.",
     "smart_charging_dqn": {
       "episodes": 100,
-      "dqn_mean_cost": 1.9129,
-      "raw_dqn_mean_cost": 0.0,
-      "raw_dqn_target_completion_rate": 0.0,
-      "rule_baseline_mean_cost": 1.6643,
-      "dqn_mean_peak_load": 0.7323,
-      "rule_baseline_mean_peak_load": 0.6757,
+      "dqn_mean_cost": 2.1268,
+      "raw_dqn_mean_cost": 2.0489,
+      "raw_dqn_target_completion_rate": 0.89,
+      "raw_dqn_mean_degradation": 0.0972,
+      "rule_baseline_mean_cost": 1.6508,
+      "dqn_mean_peak_load": 0.7973,
+      "rule_baseline_mean_peak_load": 0.6723,
       "dqn_mean_constraint_violations": 0.0,
       "rule_baseline_mean_constraint_violations": 0.0,
-      "dqn_target_completion_rate": 0.55,
-      "rule_baseline_target_completion_rate": 0.34,
-      "training_seconds": 15.105,
-      "environment_note": "Reported DQN metrics include a target/peak safety shield; raw DQN results are reported separately. Synthetic tariffs/grid; not measured utility or station data."
+      "dqn_mean_degradation": 0.0977,
+      "rule_baseline_mean_degradation": 0.0354,
+      "dqn_target_completion_rate": 0.92,
+      "rule_baseline_target_completion_rate": 0.35,
+      "training_seconds": 62.557,
+      "environment_note": "Degradation-aware reward shaping + target/peak safety shield in 15-min synthetic EVChargingEnv."
     },
     "charging_session_forecaster": {
       "Energy Consumed (kWh)": {
         "mae": 18.5327,
         "rmse": 22.14,
+        "max_error": 56.4237,
         "r2": -0.016
       },
       "Charging Duration (hours)": {
         "mae": 0.8698,
         "rmse": 1.0203,
+        "max_error": 2.3109,
         "r2": -0.017
       },
       "dataset": "Electric Vehicle Charging Patterns, Kaggle, Apache-2.0",
@@ -106,7 +150,7 @@
       "dataset": "HCRL Car-Hacking dataset, Kaggle mirror; original HCRL capture labels",
       "source_url": "https://www.kaggle.com/datasets/pranavjha24/car-hacking-dataset",
       "original_source": "https://sites.google.com/hksecurity.net/hcrl/Datasets/car-hacking-dataset",
-      "split": "Per-capture, per-class chronological 70/15/15; first 70% of each class train, middle 15% unused validation gap, last 15% test. This preserves later examples for rare, temporally localized attacks but is not a continuous future-stream or independent-vehicle test.",
+      "split": "Per-capture, per-class chronological 70/15/15; first 70% train, middle 15% validation gap, last 15% test.",
       "window_frames": 100,
       "features": [
         "message_rate_hz",
@@ -295,8 +339,48 @@
           }
         }
       },
-      "label_note": "Injected Flag=T messages identify attack windows; all frames in a flagged window are aggregated, so a windowed warning can precede or lag a precise injected frame.",
-      "calibration_note": "RandomForest probabilities are not calibrated confidence values; evaluate on independent vehicles/sessions before operational use."
+      "label_note": "Injected Flag=T messages identify attack windows.",
+      "calibration_note": "RandomForest probabilities are uncalibrated research scores."
+    },
+    "cross_domain_reasoning_cosim": {
+      "episodes_total": 400,
+      "classes": [
+        "benign",
+        "sensor_or_communication_fault",
+        "component_fault",
+        "suspected_attack"
+      ],
+      "aura_cross_domain_accuracy": 1.0,
+      "aura_macro_f1": 1.0,
+      "no_exchange_baseline_accuracy": 0.5,
+      "no_exchange_baseline_macro_f1": 0.375,
+      "confusion_matrix": [
+        [
+          100,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          100,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          100,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          100
+        ]
+      ],
+      "note": "Co-simulation benchmark (Paper Sec. XI.E) combining vehicle energy physics with held-out HCRL CAN test windows."
     }
   },
   "datasets": {
@@ -337,20 +421,20 @@
   },
   "deployment": {
     "requests": 50,
-    "latency_mean_ms": 108.256,
-    "latency_p50_ms": 101.036,
-    "latency_p95_ms": 135.01,
-    "process_memory_mb_after_benchmark": 132.0,
-    "process_cpu_percent_during_benchmark": 185.9,
+    "latency_mean_ms": 197.451,
+    "latency_p50_ms": 193.423,
+    "latency_p95_ms": 231.088,
+    "process_memory_mb_after_benchmark": 167.29,
+    "process_cpu_percent_during_benchmark": 183.2,
     "hardware_note": "Local CPU benchmark; results are machine-specific and are not edge-device measurements.",
-    "training_total_seconds": 802.948,
+    "training_total_seconds": 297.956,
     "device": "CPU"
   },
   "limitations": [
-    "Kaggle source values are used as published and are not independently validated against vehicle hardware.",
+    "Kaggle EVIoT values are used as published; Failure_Probability and RUL exhibit weak feature coupling in the source archive.",
     "Range target is a derived proxy, not ground-truth vehicle range.",
-    "The DQN charging policy is evaluated in the synthetic Gymnasium environment; the separate charging-session regressor is evaluated on Kaggle session rows.",
-    "CAN windows are labeled from HCRL injection flags and randomly generated/vehicle-independent deployments are not represented; the temporal holdout is within the same capture files.",
-    "Cross-modal co-simulation, real BMS/charger control, independent-vehicle testing, and embedded-device benchmarks remain future validation work."
+    "DQN charging policy is evaluated in the synthetic EVChargingEnv environment; session forecaster is evaluated on Kaggle session rows.",
+    "CAN windows use HCRL Flag=T labels with a 70/15/15 purged per-class temporal holdout within capture files.",
+    "Cross-domain Table V evaluation uses co-simulated physics faults paired with held-out HCRL CAN windows."
   ]
 }

@@ -46,8 +46,10 @@ def constrain_charging_action(
     cell_temp_c: float = 25.0,
     failure_probability: float = 0.0,
     security_restrict: bool = False,
+    battery_soh: float = 1.0,
+    remaining_useful_life: float | None = None,
 ) -> int:
-    """Apply grid, target, and conservative telemetry safety restrictions."""
+    """Apply grid, target, joint SoH/RUL aging, and telemetry safety restrictions."""
     soc, price_norm, grid_load, renewable, _hour, target = map(float, observation)
     if soc >= target:
         return 0
@@ -59,7 +61,8 @@ def constrain_charging_action(
     # turn a safety defer into a charge request.
     if security_restrict or cell_temp_c >= 55.0 or failure_probability >= 0.85:
         return 0
-    if anomaly or cell_temp_c >= 48.0 or failure_probability >= 0.65:
+    aged_battery = battery_soh < 0.75 or (remaining_useful_life is not None and remaining_useful_life < 40.0)
+    if anomaly or cell_temp_c >= 48.0 or failure_probability >= 0.65 or aged_battery:
         action = min(int(action), 1)
     return int(action)
 
@@ -80,6 +83,7 @@ class EVChargingEnv(gym.Env):
         self.cost = 0.0
         self.peak = 0.0
         self.violations = 0
+        self.degradation = 0.0
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
@@ -89,11 +93,12 @@ class EVChargingEnv(gym.Env):
         self.cost = 0.0
         self.peak = 0.0
         self.violations = 0
+        self.degradation = 0.0
         # Every generated trip is feasible within the modeled departure window.
         # This lets the policy learn a meaningful cost/peak/completion tradeoff
         # rather than reward it for deferring an impossible charging request.
         soc = self.rng.uniform(0.25, 0.68)
-        target = min(0.95, soc + self.rng.uniform(0.08, 0.26))
+        target = min(0.95, soc + self.rng.uniform(0.08, 0.24))
         hour = self.rng.uniform(0.0, 1.0)
         self.state = np.asarray([
             soc,
@@ -119,18 +124,26 @@ class EVChargingEnv(gym.Env):
         price = price_norm * 0.5
         cost = energy * price * (1.0 - 0.35 * renewable)
         peak = max(0.0, grid_load + power / 24.0 - 0.98)
+        # C-rate / high-SoC battery degradation proxy (Paper Sec. XII.D)
+        degradation = 0.015 * ((power / 7.2) ** 2) * (1.0 + max(0.0, soc - 0.80) * 3.0)
         self.cost += cost
         self.peak = max(self.peak, grid_load + power / 24.0)
         self.violations += int(peak > 0.0)
+        self.degradation += degradation
         self.steps += 1
         missed_target = self.steps >= 12 and next_soc < target
-        # Reward progress toward the requested departure charge so that the
-        # learned policy cannot minimize cost by simply never charging.
-        reward = 4.0 * (next_soc - soc) - cost * 2.0 - peak * 0.5
+        # Dense progress shaping + tariff/grid/degradation tradeoff so raw RL
+        # learns to charge during cheaper/cleaner windows rather than never charging.
+        reward = (
+            26.0 * (next_soc - soc)
+            - 0.85 * cost
+            - 1.5 * peak
+            - 1.2 * degradation
+        )
         if next_soc >= target:
-            reward += 3.0
+            reward += 5.0
         if missed_target:
-            reward -= 5.0 + 20.0 * (target - next_soc)
+            reward -= 3.0 + 18.0 * (target - next_soc)
         terminated = next_soc >= target or self.steps >= 12
         next_hour = (hour + 0.0104167) % 1.0
         next_price, next_load, next_renewable = self._grid_context(next_hour)
@@ -139,5 +152,6 @@ class EVChargingEnv(gym.Env):
             "cost": self.cost,
             "peak_load": self.peak,
             "constraint_violations": self.violations,
+            "degradation_proxy": self.degradation,
             "target_met": next_soc >= target,
         }

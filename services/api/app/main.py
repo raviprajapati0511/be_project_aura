@@ -1,18 +1,21 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import json
+import os
 from typing import Any
+import urllib.error
+import urllib.request
 
 from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import db
-from .ml import AuraModels
 from .config import MODEL_DIR
+from .ml import AuraModels
 
 
-app = FastAPI(title="AURA ML Backend", version="1.0.0")
+app = FastAPI(title="AURA ML Backend", version="1.1.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -22,6 +25,7 @@ app.add_middleware(
 )
 
 models = AuraModels()
+INGEST_BASE_URL = (os.environ.get("INGEST_URL") or "http://localhost:4000").rstrip("/")
 
 
 def encode_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -30,6 +34,21 @@ def encode_row(row: dict[str, Any]) -> dict[str, Any]:
     if isinstance(ts, datetime):
         encoded["time"] = ts.isoformat()
     return encoded
+
+
+def _post_to_ingest(payload: dict[str, Any]) -> bool:
+    body = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        f"{INGEST_BASE_URL}/ingest",
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=3) as resp:
+            return resp.status == 201
+    except (urllib.error.URLError, TimeoutError, ConnectionError):
+        return False
 
 
 @app.get("/health")
@@ -42,6 +61,7 @@ def health():
     modules = {
         "kalman": True,
         "cnn_bilstm": models.sequence_ready,
+        "lstm_autoencoder": models.ae_ready,
         "isolation_forest": bool(models.bundle),
         "dqn_charging": models.charging_model is not None,
         "cross_domain_reasoning": True,
@@ -92,8 +112,12 @@ def inference(
         "latest": latest,
         "anomaly": result.anomaly,
         "anomaly_score": result.anomaly_score,
+        "autoencoder_anomaly": result.autoencoder_anomaly,
+        "autoencoder_score": result.autoencoder_score,
         "estimated_range_km": result.estimated_range_km,
         "estimated_soc_pct": result.estimated_soc_pct,
+        "soc_ci_90": result.soc_ci_90,
+        "range_ci_90": result.range_ci_90,
         "failure_probability": result.failure_probability,
         "remaining_useful_life": result.remaining_useful_life,
         "model_status": result.model_status,
@@ -104,34 +128,37 @@ def inference(
         "reasoning_summary": result.reasoning_summary,
         "reasoning": result.reasoning,
         "signals": result.signals,
+        "explanations": result.explanations,
     }
 
 
 @app.get("/fleet/summary")
 def fleet_summary():
     latest_rows = db.fetch_fleet_latest()
-    vehicles = []
+    vehicles_list = []
     for row in latest_rows:
         rows = db.fetch_recent(row["vehicle_id"], limit=40)
         if not rows:
             continue
         result = models.predict(rows)
         vehicle = encode_row(row)
-        vehicles.append({
+        vehicles_list.append({
             **vehicle,
             "estimated_soc_pct": result.estimated_soc_pct,
             "estimated_range_km": result.estimated_range_km,
+            "soc_ci_90": result.soc_ci_90,
             "failure_probability": result.failure_probability,
             "anomaly": result.anomaly,
             "reasoning_status": result.reasoning_status,
+            "reasoning_label": result.reasoning.get("label"),
             "signals": result.signals,
         })
     return {
-        "vehicles": vehicles,
-        "vehicle_count": len(vehicles),
-        "at_risk_count": sum(v["reasoning_status"] == "investigate" for v in vehicles),
-        "mean_soc_pct": round(sum(float(v.get("soc_reported") or 0) for v in vehicles) / len(vehicles), 1) if vehicles else None,
-        "mean_battery_health_pct": round(sum(float(v.get("battery_soh") or 0) * 100 for v in vehicles) / len(vehicles), 1) if vehicles else None,
+        "vehicles": vehicles_list,
+        "vehicle_count": len(vehicles_list),
+        "at_risk_count": sum(v["reasoning_status"] == "investigate" for v in vehicles_list),
+        "mean_soc_pct": round(sum(float(v.get("soc_reported") or 0) for v in vehicles_list) / len(vehicles_list), 1) if vehicles_list else None,
+        "mean_battery_health_pct": round(sum(float(v.get("battery_soh") or 0) * 100 for v in vehicles_list) / len(vehicles_list), 1) if vehicles_list else None,
     }
 
 
@@ -204,3 +231,162 @@ def can_inference(payload: dict[str, Any] = Body(...)):
         raise
     except (TypeError, ValueError, KeyError) as error:
         raise HTTPException(status_code=422, detail=f"invalid CAN frame window: {error}") from error
+
+
+@app.get("/security/can/demo-presets")
+def can_demo_presets():
+    demo = models.load_can_demo_windows()
+    return {
+        "presets": [
+            {
+                "id": key,
+                "source_capture": value.get("source_capture"),
+                "split": value.get("split"),
+                "frame_count": len(value.get("frames", [])),
+            }
+            for key, value in demo.items()
+        ]
+    }
+
+
+@app.post("/security/can/demo-inject")
+def can_demo_inject(payload: dict[str, Any] = Body(...)):
+    """Run real held-out HCRL CAN test frames and optionally fuse with a vehicle's telemetry."""
+    preset = str(payload.get("preset", "dos")).strip().lower()
+    vehicle_id = str(payload.get("vehicle_id") or "EV-AURA-001").strip()
+    attach = bool(payload.get("attach", True))
+    demo = models.load_can_demo_windows()
+    if preset not in demo:
+        raise HTTPException(status_code=404, detail=f"unknown CAN demo preset '{preset}'; retrain models first")
+    if models.can_detector is None:
+        raise HTTPException(status_code=503, detail="CAN intrusion model is not trained")
+
+    frames = demo[preset]["frames"]
+    can_result = models.predict_can(frames)
+    can_result["preset"] = preset
+    can_result["source_capture"] = demo[preset].get("source_capture")
+    can_result["split"] = demo[preset].get("split")
+
+    if attach:
+        attached = db.store_can_anomaly_score(vehicle_id, can_result["intrusion_score"])
+        if not attached:
+            raise HTTPException(status_code=404, detail=f"no telemetry found for {vehicle_id}")
+    can_result["vehicle_id"] = vehicle_id
+    can_result["telemetry_score_attached"] = attach
+    return can_result
+
+
+@app.post("/security/can/adversarial-test")
+def can_adversarial_test(payload: dict[str, Any] = Body(...)):
+    """Stress-test the CAN-IDS under timing jitter, payload noise, and rate evasion."""
+    preset = str(payload.get("preset", "dos")).strip().lower()
+    if models.can_detector is None:
+        raise HTTPException(status_code=503, detail="CAN intrusion model is not trained")
+    try:
+        return models.stress_test_can_adversarial(preset)
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@app.post("/simulation/inject")
+def simulation_inject(payload: dict[str, Any] = Body(...)):
+    """Inject a co-simulated cyber-physical scenario (Table V) into the live vehicle stream."""
+    vehicle_id = str(payload.get("vehicle_id") or "EV-AURA-001").strip()
+    scenario = str(payload.get("scenario") or "benign").strip().lower()
+    can_preset = str(payload.get("can_preset") or ("dos" if scenario == "cyber_attack" else "benign")).strip().lower()
+
+    latest = db.fetch_latest(vehicle_id)
+    if latest is None:
+        raise HTTPException(status_code=404, detail=f"no telemetry found for {vehicle_id}")
+
+    demo = models.load_can_demo_windows()
+    can_result = None
+    if can_preset in demo and models.can_detector is not None:
+        can_result = models.predict_can(demo[can_preset]["frames"])
+        can_score = float(can_result["intrusion_score"])
+    else:
+        can_score = 0.94 if scenario == "cyber_attack" else 0.02
+
+    speed_kmh = 54.0
+    v_ms = speed_kmh / 3.6
+    p_motion = 0.18 * v_ms + 0.0009 * (v_ms ** 3) + 0.6
+    voltage = 394.0
+    current = round((p_motion * 1000.0) / voltage, 3)
+
+    sample = {
+        "time": datetime.now(timezone.utc).isoformat(),
+        "vehicle_id": vehicle_id,
+        "pack_voltage": voltage,
+        "pack_current": current,
+        "soc_reported": float(latest.get("soc_reported") or 72.0),
+        "cell_temp_max": 29.5,
+        "speed_kmh": speed_kmh,
+        "odometer_km": float(latest.get("odometer_km") or 14254.0) + 0.02,
+        "latitude": float(latest.get("latitude") or 37.7749),
+        "longitude": float(latest.get("longitude") or -122.4194),
+        "battery_soh": 0.94,
+        "motor_temp": 58.0,
+        "motor_vibration": 0.35,
+        "power_consumption": round(p_motion, 3),
+        "component_health": 0.93,
+        "failure_probability": 0.08,
+        "rul_score": 180.0,
+        "maintenance_type": "Type 0",
+        "acceleration_mps2": 0.0,
+        "can_anomaly_score": can_score,
+    }
+
+    if scenario == "component_fault":
+        # Thermal runaway + powertrain power mismatch + degraded component health, CAN benign
+        sample["pack_current"] = round(current + 78.0, 3)
+        sample["cell_temp_max"] = 56.4
+        sample["motor_temp"] = 96.5
+        sample["motor_vibration"] = 4.2
+        sample["component_health"] = 0.34
+        sample["failure_probability"] = 0.89
+        sample["maintenance_type"] = "Type 2"
+    elif scenario == "sensor_fault":
+        # Sensor drift / extreme out-of-profile spike in non-power channel while power residual stays small & CAN benign
+        sample["pack_voltage"] = 215.0
+        sample["pack_current"] = round((p_motion * 1000.0) / 215.0, 3)
+        sample["motor_vibration"] = 9.5
+        sample["cell_temp_max"] = 44.0
+    elif scenario == "cyber_attack":
+        # Spoofed/anomalous telemetry + real HCRL CAN attack window while physical power residual remains small
+        sample["pack_voltage"] = 210.0
+        sample["pack_current"] = round((p_motion * 1000.0) / 210.0, 3)
+        sample["motor_vibration"] = 8.8
+        sample["cell_temp_max"] = 43.0
+    elif scenario == "benign":
+        # Push a short steady-state sequence so a prior injected spike clears the 20-step window
+        for offset_ms in (3, 2, 1):
+            clean = dict(sample)
+            clean["time"] = datetime.fromtimestamp(datetime.now(timezone.utc).timestamp() - offset_ms * 0.05, tz=timezone.utc).isoformat()
+            _post_to_ingest(clean)
+    else:
+        raise HTTPException(status_code=422, detail=f"unknown scenario '{scenario}'")
+
+    ingested = _post_to_ingest(sample)
+    if not ingested:
+        raise HTTPException(status_code=503, detail="ingestion service unreachable for scenario injection")
+
+    rows = db.fetch_recent(vehicle_id, 80)
+    result = models.predict(rows)
+    return {
+        "scenario": scenario,
+        "can_preset": can_preset,
+        "can_result": can_result,
+        "ingested": ingested,
+        "inference": {
+            "vehicle_id": vehicle_id,
+            "reasoning_status": result.reasoning_status,
+            "reasoning_summary": result.reasoning_summary,
+            "reasoning": result.reasoning,
+            "advisory_action": result.advisory_action,
+            "charging": result.charging,
+            "signals": result.signals,
+            "explanations": result.explanations,
+            "soc_ci_90": result.soc_ci_90,
+            "range_ci_90": result.range_ci_90,
+        },
+    }
